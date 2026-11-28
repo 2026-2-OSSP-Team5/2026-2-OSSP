@@ -7,7 +7,7 @@ from itertools import product
 from slideguard.domain.models import Measurement
 
 from .pixel_bounds import export_slide, measure_table_cells
-from .properties import is_skippable_content_error
+from .properties import is_skippable_content_error, where
 
 LOGGER = logging.getLogger("slideguard.reader")
 
@@ -126,5 +126,5 @@ def render_evidence(presentation, snapshot, target, stats: dict | None = None):
                 raise
             # 한 슬라이드를 그리지 못하면(내보내기 실패·표 복제 실패 등) 그 슬라이드의 픽셀 근거만 빠진다.
             # 그 슬라이드의 명암비는 배경색을 아는 경우만 판정되고 나머지는 '판정 불가'로 남는다
-            LOGGER.warning("RENDER_SLIDE_SKIPPED | slide=%d | reason=%s", number, error)
+            LOGGER.warning("RENDER_SLIDE_SKIPPED | slide=%d | reason=%s | at=%s", number, error, where(error))
     return replace(snapshot, shapes=tuple(updated.get(shape.key, shape) for shape in snapshot.shapes))

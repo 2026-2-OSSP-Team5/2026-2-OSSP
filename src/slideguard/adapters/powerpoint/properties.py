@@ -24,6 +24,18 @@ def is_skippable_content_error(error: Exception) -> bool:
     return com_hresult(error) in SKIPPABLE_CONTENT_HRESULTS
 
 
+def where(error: BaseException) -> str:
+    """오류가 난 코드 위치 (slideguard 파일:줄 마지막 3곳). 로그에 남겨 어느 단계에서 실패했는지 찾기 위해."""
+    import traceback
+
+    frames = [
+        f"{frame.filename.replace(chr(92), '/').rsplit('/', 1)[-1]}:{frame.lineno}"
+        for frame in traceback.extract_tb(error.__traceback__)
+        if "slideguard" in frame.filename.replace(chr(92), "/")
+    ]
+    return " > ".join(frames[-3:]) or "?"
+
+
 def com_hresult(error: Exception) -> int | None:
     """Office often wraps the useful SCODE in DISP_E_EXCEPTION's EXCEPINFO."""
     value = getattr(error, "hresult", None)

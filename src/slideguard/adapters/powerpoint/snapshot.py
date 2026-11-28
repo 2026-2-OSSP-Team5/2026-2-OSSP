@@ -12,7 +12,7 @@ from .copies import SavedPresentationCopy
 from .elements import chart_elements, smartart_nodes, table_cells
 from .layers import resolve_backgrounds
 from .measurements import measure_shape, optional, paint
-from .properties import is_skippable_content_error, read_optional, tristate
+from .properties import is_skippable_content_error, read_optional, tristate, where
 from .text import TextMeasurement, read_text
 from .text_layout import text_spans
 
@@ -159,8 +159,21 @@ def _walk(collection, number, slide, path=(), *, ancestor_verified=True, ancesto
     count = _integer(collection.Count, "Shapes.Count")
     seen_ids = set()
     for index in range(1, count + 1):
-        item = collection.Item(index)
-        shape_id = _integer(item.Id, "Shape.Id")
+        try:
+            item = collection.Item(index)
+            shape_id = _integer(item.Id, "Shape.Id")
+        except Exception as error:
+            if not is_skippable_content_error(error):
+                raise
+            # 개체 번호조차 못 받는 개체는 목록에서 빼고 계속
+            LOGGER.warning(
+                "SHAPE_READ_SKIPPED | slide=%d | index=%d | reason=%s | at=%s",
+                number,
+                index,
+                error,
+                where(error),
+            )
+            continue
         if shape_id in seen_ids:
             raise ValueError(f"Duplicate shape ID on slide {number}: {shape_id}")
         seen_ids.add(shape_id)
@@ -174,7 +187,13 @@ def _walk(collection, number, slide, path=(), *, ancestor_verified=True, ancesto
                 raise  # PowerPoint 바쁨·연결 끊김 등은 파일 단위로 다시 시도
             # 개체 하나를 PowerPoint가 못 읽으면(일부 SmartArt·차트·OLE 개체에서 E_FAIL 등)
             # 파일 전체를 실패시키지 않고 그 개체만 '판정 불가'로 남긴다
-            LOGGER.warning("SHAPE_READ_SKIPPED | slide=%d | shape=%s | reason=%s", number, shape_id, error)
+            LOGGER.warning(
+                "SHAPE_READ_SKIPPED | slide=%d | shape=%s | reason=%s | at=%s",
+                number,
+                shape_id,
+                error,
+                where(error),
+            )
             yield _unreadable_shape(item, number, shape_id, address, error)
             continue
         yield parent
@@ -278,16 +297,17 @@ def extract_snapshot(presentation: Any, saved: SavedPresentationCopy, *, slide_n
             optional(lambda slide=slide: slide.SlideShowTransition.Hidden, "Hidden slide", []), "Hidden", []
         )
         details.append(SlideDetails(number, hidden=hidden))
-        shapes.extend(
-            resolve_backgrounds(
-                list(
-                    _walk(
-                        slide.Shapes, number, slide, ancestor_visible=None if hidden is None else not hidden
-                    )
-                ),
-                slide,
-            )
+        walked = list(
+            _walk(slide.Shapes, number, slide, ancestor_visible=None if hidden is None else not hidden)
         )
+        try:
+            walked = resolve_backgrounds(walked, slide)
+        except Exception as error:
+            if not is_skippable_content_error(error):
+                raise
+            # 슬라이드 배경·레이아웃 장식을 못 읽으면 배경 추정만 빠짐 (명암비는 그림 픽셀로 재거나 판정 불가)
+            LOGGER.warning("BACKGROUND_SKIPPED | slide=%d | reason=%s | at=%s", number, error, where(error))
+        shapes.extend(walked)
     return DeckSnapshot(
         source_path=str(saved.source_path),
         source_sha256=saved.source_sha256,
