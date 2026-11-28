@@ -142,8 +142,9 @@ def _compound_metadata(shape, source):
                     "//*[local-name()='pt']/*[local-name()='v']"
                 )
                 candidate_labels.extend(("category", str(node.text)) for node in values if node.text)
+        series_names = _saved_series_names(chart)
         if not candidate_labels:
-            candidate_labels.extend(("series", str(series.name)) for series in chart.series if series.name)
+            candidate_labels.extend(("series", name) for name in series_names)
         legend_nodes = chart._element.xpath(".//*[local-name()='chart']/*[local-name()='legend']")
         records = tuple(
             ObjectEvidence("chart_legend_saved_label", f"ooxml:{kind}:{index}", "saved", text)
@@ -157,14 +158,29 @@ def _compound_metadata(shape, source):
             properties=(
                 *shape.properties,
                 *(facts(legend_nodes[0], "saved_legend") if legend_nodes else ()),
-                *(
-                    (f"saved_series_name_{i}", str(series.name))
-                    for i, series in enumerate(source.chart.series, 1)
-                    if isinstance(series.name, str)
-                ),
+                *((f"saved_series_name_{i}", name) for i, name in enumerate(series_names, 1)),
             ),
         )
     return shape
+
+
+def _saved_series_names(chart) -> list[str]:
+    """차트 계열 이름 목록. python-pptx가 모르는 차트 종류(3차원 원형 등)도 XML에서 직접 읽는다.
+
+    python-pptx의 chart.series는 pie3DChart 같은 종류에서
+    "'lxml.etree._Element' object has no attribute 'iter_sers'" 오류를 내서 파일 전체 검사가 실패했다.
+    """
+    try:
+        return [str(series.name) for series in chart.series if isinstance(series.name, str) and series.name]
+    except Exception:  # noqa: BLE001
+        names = []
+        for ser in chart._element.xpath(".//*[local-name()='plotArea']/*/*[local-name()='ser']"):
+            text = "".join(
+                ser.xpath("./*[local-name()='tx']//*[local-name()='v' or local-name()='t']/text()")
+            )
+            if text:
+                names.append(text)
+        return names
 
 
 def _measurements(shape):

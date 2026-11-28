@@ -536,3 +536,19 @@ import slideguard.adapters.powerpoint.session
         timeout=10,
     )
     assert result.returncode == 0, result.stderr
+
+
+class ReadOnlyPresentation(FakePresentation):
+    """편집 제한 글꼴이 들어 있는 파일처럼 '수정할 수 없는' 프레젠테이션: Saved를 바꾸면 오류."""
+
+    def __setattr__(self, name, value):
+        if name == "Saved":
+            raise FakeComError(-2147188160)  # Presentation cannot be modified
+        super().__setattr__(name, value)
+
+
+def test_close_ignores_saved_flag_on_presentations_that_cannot_be_modified(runtime, temporary_copy, snapshot):
+    """0050번 파일: 검사는 다 끝났는데 닫을 때 'Presentation.Saved: cannot be modified'로 실패하던 문제."""
+    runtime.presentation = ReadOnlyPresentation(runtime)
+    result = reader().read_copy(temporary_copy, lambda presentation: snapshot, discard_probe_edits=True)
+    assert result == snapshot and runtime.presentation.closed
