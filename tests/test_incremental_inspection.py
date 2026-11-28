@@ -329,3 +329,27 @@ def test_active_presentation_precedes_background_startup_scan(tmp_path):
         assert [d.source_path for d in output] == [str(active.source_path), str(background.source_path)]
     finally:
         collector.stop()
+
+
+def test_image_text_runs_once_per_file_not_once_per_slide(tmp_path, monkeypatch):
+    """그림 속 글자 인식(PowerShell)은 바뀐 슬라이드를 모아 파일당 한 번 (슬라이드마다 띄우면 느림)."""
+    from slideguard.adapters.powerpoint import reader as reader_module
+
+    path = deck_file(tmp_path / "deck.pptx", count=5)
+    monkeypatch.setattr(reader_module, "refresh_shrunk_text", lambda _p, deck: deck)
+    monkeypatch.setattr(reader_module, "render_evidence", lambda _p, deck, _path: deck)
+    calls = []
+
+    def recognize(_presentation, deck, _folder):
+        calls.append(sorted({s.slide_number for s in deck.shapes}))
+        return replace(
+            deck, shapes=tuple(replace(s, properties=(("image_text", "[]"),)) for s in deck.shapes)
+        )
+
+    monkeypatch.setattr(reader_module, "read_image_text", recognize)
+    result = PowerPointDeckReader(Session(), render=True, wants_image_text=lambda _p: True).read_incremental(
+        path
+    )
+    assert calls == [[1, 2, 3, 4, 5]]
+    assert [s.slide_number for s in result.shapes] == [1, 2, 3, 4, 5]
+    assert all(dict(s.properties).get("image_text") == "[]" for s in result.shapes)

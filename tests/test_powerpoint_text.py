@@ -525,3 +525,29 @@ def test_reader_session_integration_returns_plain_measurements_and_cleans_up(tmp
     assert source.read_bytes() == original
     assert events == ["initialize", "close", "uninitialize"]
     assert not copies[0].parent.exists()
+
+
+def test_one_unreadable_shape_does_not_fail_the_whole_file():
+    """SmartArt·OLE처럼 PowerPoint가 값을 못 주는 개체(E_FAIL) 하나 때문에 파일 전체가 실패하지 않음."""
+    broken = shape(shape_id=8)
+    broken.Left = ComError(-2147467259)  # E_FAIL
+    good = shape(shape_id=9)
+    shapes = extract(make_slide([broken, good])).shapes
+    by_id = {item.shape_id: item for item in shapes}
+    assert by_id[8].supported is False and "읽지 못해" in by_id[8].notes[0]
+    assert by_id[9].supported and by_id[9].text == "발표"
+
+
+def test_unreadable_chart_parts_keep_the_chart_itself(monkeypatch):
+    """차트 요소(축·범례 등)를 읽다 실패하면 그 요소만 빠지고 차트 개체와 다른 개체는 남음."""
+    from slideguard.adapters.powerpoint import snapshot as snapshot_module
+
+    def failing_parts(*args, **kwargs):
+        raise ComError(-2147467259)
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(snapshot_module, "chart_elements", failing_parts)
+    chart = shape(shape_type=3, shape_id=10)
+    other = shape(shape_id=11)
+    keys = [item.shape_id for item in extract(make_slide([chart, other])).shapes]
+    assert keys == [10, 11]

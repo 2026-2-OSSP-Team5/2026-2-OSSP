@@ -1,5 +1,6 @@
 """Convert PowerPoint objects and addressed container contents to plain snapshots."""
 
+import logging
 import math
 from dataclasses import replace
 from typing import Any
@@ -11,9 +12,11 @@ from .copies import SavedPresentationCopy
 from .elements import chart_elements, smartart_nodes, table_cells
 from .layers import resolve_backgrounds
 from .measurements import measure_shape, optional, paint
-from .properties import read_optional, tristate
+from .properties import is_skippable_content_error, read_optional, tristate, where
 from .text import TextMeasurement, read_text
 from .text_layout import text_spans
+
+LOGGER = logging.getLogger("slideguard.reader")
 
 # Office MsoShapeType values; no COM library is needed to import this module.
 _AUTO_SHAPE, _PLACEHOLDER, _TEXT_BOX = 1, 14, 17
@@ -156,30 +159,43 @@ def _walk(collection, number, slide, path=(), *, ancestor_verified=True, ancesto
     count = _integer(collection.Count, "Shapes.Count")
     seen_ids = set()
     for index in range(1, count + 1):
-        item = collection.Item(index)
-        shape_id = _integer(item.Id, "Shape.Id")
+        try:
+            item = collection.Item(index)
+            shape_id = _integer(item.Id, "Shape.Id")
+        except Exception as error:
+            if not is_skippable_content_error(error):
+                raise
+            # 개체 번호조차 못 받는 개체는 목록에서 빼고 계속
+            LOGGER.warning(
+                "SHAPE_READ_SKIPPED | slide=%d | index=%d | reason=%s | at=%s",
+                number,
+                index,
+                error,
+                where(error),
+            )
+            continue
         if shape_id in seen_ids:
             raise ValueError(f"Duplicate shape ID on slide {number}: {shape_id}")
         seen_ids.add(shape_id)
         address = (*path, shape_id)
-        parent = _shape(item, number, slide, count, locator=ObjectLocator(address), nested=bool(path))
-        parent = measure_shape(parent, item, ancestor_visible=ancestor_visible)
-        if parent.z_order is not None and parent.shape_type in _SUPPORTED_TYPES and parent.supported:
-            color, transparency = paint(item, [])
-            parent = replace(parent, fill_color=color, fill_transparency=transparency)
-            if _fill_hidden(item):
-                # 채우기 없음(테두리만 있는 카드 등): 앞에 있어도 안쪽 글자를 가리지 않음 (겹침 검사에서 씀)
-                parent = replace(parent, properties=(*parent.properties, ("no_fill", True)))
-        if not ancestor_verified:
-            parent = replace(
-                parent,
-                box=None,
-                rendered_box=None,
-                content_box=None,
-                background=None,
-                notes=(*parent.notes, "Ancestor transforms prevent verified slide-space geometry"),
+        try:
+            parent = _read_parent(
+                item, number, slide, count, address, path, ancestor_verified, ancestor_visible
             )
-        parent = replace(parent, spans=text_spans(item, parent))
+        except Exception as error:
+            if not is_skippable_content_error(error):
+                raise  # PowerPoint 바쁨·연결 끊김 등은 파일 단위로 다시 시도
+            # 개체 하나를 PowerPoint가 못 읽으면(일부 SmartArt·차트·OLE 개체에서 E_FAIL 등)
+            # 파일 전체를 실패시키지 않고 그 개체만 '판정 불가'로 남긴다
+            LOGGER.warning(
+                "SHAPE_READ_SKIPPED | slide=%d | shape=%s | reason=%s | at=%s",
+                number,
+                shape_id,
+                error,
+                where(error),
+            )
+            yield _unreadable_shape(item, number, shape_id, address, error)
+            continue
         yield parent
         notes = []
         kind = read_optional(lambda item=item: item.Type, "Shape type", notes)
@@ -187,23 +203,82 @@ def _walk(collection, number, slide, path=(), *, ancestor_verified=True, ancesto
             kind = read_optional(
                 lambda item=item: item.PlaceholderFormat.ContainedType, "Placeholder content", notes
             )
-        verified = ancestor_verified and _layout_verified(item)
-        if kind == 6:
-            yield from _walk(
-                item.GroupItems,
+        try:
+            verified = ancestor_verified and _layout_verified(item)
+            if kind == 6:
+                children = _walk(
+                    item.GroupItems,
+                    number,
+                    slide,
+                    address,
+                    ancestor_verified=verified,
+                    ancestor_visible=parent.effective_visible,
+                    depth=depth + 1,
+                )
+            elif kind == 19:
+                children = table_cells(item, parent, layout_verified=verified)
+            elif kind == 3:
+                children = chart_elements(item, parent, layout_verified=verified)
+            elif kind == 24:
+                children = smartart_nodes(item, parent, layout_verified=verified)
+            else:
+                children = ()
+            # 다 읽은 뒤에 내보낸다: 중간에 실패하면 반쯤 읽힌 하위 요소가 섞이지 않도록
+            children = list(children)
+        except ValueError:
+            raise  # 그룹 깊이 초과·ID 중복 등 구조 오류는 그대로
+        except Exception as error:
+            if not is_skippable_content_error(error):
+                raise
+            # 그룹 안 개체·표 칸·차트 요소·SmartArt 노드를 못 읽으면 그 하위 요소만 건너뜀 (상위 개체는 남김)
+            LOGGER.warning(
+                "SHAPE_PARTS_SKIPPED | slide=%d | shape=%s | kind=%s | reason=%s",
                 number,
-                slide,
-                address,
-                ancestor_verified=verified,
-                ancestor_visible=parent.effective_visible,
-                depth=depth + 1,
+                shape_id,
+                kind,
+                error,
             )
-        elif kind == 19:
-            yield from table_cells(item, parent, layout_verified=verified)
-        elif kind == 3:
-            yield from chart_elements(item, parent, layout_verified=verified)
-        elif kind == 24:
-            yield from smartart_nodes(item, parent, layout_verified=verified)
+            children = []
+        yield from children
+
+
+def _read_parent(item, number, slide, count, address, path, ancestor_verified, ancestor_visible):
+    """개체 하나의 기본 정보·측정값·채우기·글자 범위를 읽는다 (실패하면 _walk가 판정 불가로 바꿈)."""
+    parent = _shape(item, number, slide, count, locator=ObjectLocator(address), nested=bool(path))
+    parent = measure_shape(parent, item, ancestor_visible=ancestor_visible)
+    if parent.z_order is not None and parent.shape_type in _SUPPORTED_TYPES and parent.supported:
+        color, transparency = paint(item, [])
+        parent = replace(parent, fill_color=color, fill_transparency=transparency)
+        if _fill_hidden(item):
+            # 채우기 없음(테두리만 있는 카드 등): 앞에 있어도 안쪽 글자를 가리지 않음 (겹침 검사에서 씀)
+            parent = replace(parent, properties=(*parent.properties, ("no_fill", True)))
+    if not ancestor_verified:
+        parent = replace(
+            parent,
+            box=None,
+            rendered_box=None,
+            content_box=None,
+            background=None,
+            notes=(*parent.notes, "Ancestor transforms prevent verified slide-space geometry"),
+        )
+    return replace(parent, spans=text_spans(item, parent))
+
+
+def _unreadable_shape(item, number, shape_id, address, error) -> Shape:
+    """PowerPoint가 읽지 못한 개체: 이름만 남기고 자동 검사 범위 밖(supported=False)으로 표시."""
+    try:
+        name = str(item.Name)
+    except Exception:  # noqa: BLE001
+        name = f"Shape {shape_id}"
+    return Shape(
+        number,
+        shape_id,
+        name,
+        None,
+        supported=False,
+        locator=ObjectLocator(address),
+        notes=(f"PowerPoint가 이 개체를 읽지 못해 자동 검사에서 제외: {error}",),
+    )
 
 
 def extract_snapshot(presentation: Any, saved: SavedPresentationCopy, *, slide_numbers=None) -> DeckSnapshot:
@@ -222,16 +297,17 @@ def extract_snapshot(presentation: Any, saved: SavedPresentationCopy, *, slide_n
             optional(lambda slide=slide: slide.SlideShowTransition.Hidden, "Hidden slide", []), "Hidden", []
         )
         details.append(SlideDetails(number, hidden=hidden))
-        shapes.extend(
-            resolve_backgrounds(
-                list(
-                    _walk(
-                        slide.Shapes, number, slide, ancestor_visible=None if hidden is None else not hidden
-                    )
-                ),
-                slide,
-            )
+        walked = list(
+            _walk(slide.Shapes, number, slide, ancestor_visible=None if hidden is None else not hidden)
         )
+        try:
+            walked = resolve_backgrounds(walked, slide)
+        except Exception as error:
+            if not is_skippable_content_error(error):
+                raise
+            # 슬라이드 배경·레이아웃 장식을 못 읽으면 배경 추정만 빠짐 (명암비는 그림 픽셀로 재거나 판정 불가)
+            LOGGER.warning("BACKGROUND_SKIPPED | slide=%d | reason=%s | at=%s", number, error, where(error))
+        shapes.extend(walked)
     return DeckSnapshot(
         source_path=str(saved.source_path),
         source_sha256=saved.source_sha256,
