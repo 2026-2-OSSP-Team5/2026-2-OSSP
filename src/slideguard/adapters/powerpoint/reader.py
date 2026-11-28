@@ -130,19 +130,39 @@ class PowerPointDeckReader:
                         part = refresh_shrunk_text(presentation, part)
                         progress(f"render:{number}", len(parts))
                         part = render_evidence(presentation, part, saved.copy_path.with_suffix(".png"))
-                        if wants_ocr:
-                            part = read_image_text(presentation, part, saved.copy_path.parent)
                     part = enrich_snapshot(
                         part, saved.copy_path, slide_numbers=(number,), presentation=metadata
                     )
-                    part = _plain_snapshot(part)
                     parts[number] = part
-                    slide_id, digest = fingerprints[number - 1]
-                    if digest:
-                        self._remember((str(saved.source_path), slide_id, digest, key), part)
+                    if not wants_ocr:
+                        # 다 읽은 슬라이드는 바로 기억 → 중간에 양보(중단)해도 다음에 다시 안 읽음
+                        keep(number)
                     progress("read", len(parts))
                     checkpoint()
+                if wants_ocr and changed:
+                    # 그림 속 글자 인식은 바뀐 슬라이드를 모아 파일당 한 번만 (PowerShell 시작에만 약 1초씩 걸림).
+                    # 전에는 슬라이드마다 PowerShell을 새로 띄워서 그림 많은 57쪽 문서가 1분 가까이 더 걸렸다
+                    progress("ocr", len(parts))
+                    together = replace(
+                        parts[changed[0]],
+                        shapes=tuple(s for n in changed for s in parts[n].shapes),
+                        slides=tuple(s for n in changed for s in parts[n].slides),
+                    )
+                    recognised = read_image_text(presentation, together, saved.copy_path.parent)
+                    for number in changed:
+                        parts[number] = replace(
+                            parts[number],
+                            shapes=tuple(s for s in recognised.shapes if s.slide_number == number),
+                        )
+                    for number in changed:
+                        keep(number)  # 문자 인식 결과까지 들어간 뒤에 기억
                 return combine()
+
+            def keep(number):
+                parts[number] = _plain_snapshot(parts[number])
+                slide_id, digest = fingerprints[number - 1]
+                if digest:
+                    self._remember((str(saved.source_path), slide_id, digest, key), parts[number])
 
             def combine():
                 template = parts[selected[0]]
