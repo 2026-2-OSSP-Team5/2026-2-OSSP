@@ -43,6 +43,29 @@ def _file_sha256(path: Path) -> str | None:
         return None
 
 
+def _step(stage: str, number: int, part, run, *, any_error: bool = False):
+    """슬라이드 하나에 대한 보조 단계(자동 맞춤 크기·그리기·파일 보강)를 실행.
+
+    그 단계에서 내용 오류가 나면 그 슬라이드는 그 단계 결과만 빠진 채로 계속 검사한다
+    (예: 외부 엑셀에 연결된 차트가 있는 슬라이드에서 PowerPoint가 E_FAIL을 줄 때).
+    PowerPoint 바쁨·연결 끊김은 그대로 올려 보내 파일 단위로 다시 시도한다.
+    any_error=True(파일 보강)는 python-pptx 쪽 오류도 건너뛴다.
+    """
+    from .properties import is_skippable_content_error, where
+
+    try:
+        return run()
+    except ReadInterrupted:
+        raise
+    except Exception as error:
+        if not (any_error and not hasattr(error, "hresult")) and not is_skippable_content_error(error):
+            raise
+        LOGGER.warning(
+            "READ_STEP_SKIPPED | slide=%d | step=%s | reason=%s | at=%s", number, stage, error, where(error)
+        )
+        return part
+
+
 def clear_snapshot_cache() -> None:
     with _SNAPSHOT_CACHE_LOCK:
         _SNAPSHOT_CACHE.clear()
@@ -127,11 +150,26 @@ class PowerPointDeckReader:
                     progress(f"read:{number}", len(parts))
                     part = extract_snapshot(presentation, saved, slide_numbers=(number,))
                     if self._render:
-                        part = refresh_shrunk_text(presentation, part)
+                        part = _step(
+                            "autofit", number, part, lambda part=part: refresh_shrunk_text(presentation, part)
+                        )
                         progress(f"render:{number}", len(parts))
-                        part = render_evidence(presentation, part, saved.copy_path.with_suffix(".png"))
-                    part = enrich_snapshot(
-                        part, saved.copy_path, slide_numbers=(number,), presentation=metadata
+                        part = _step(
+                            "render",
+                            number,
+                            part,
+                            lambda part=part: render_evidence(
+                                presentation, part, saved.copy_path.with_suffix(".png")
+                            ),
+                        )
+                    part = _step(
+                        "enrich",
+                        number,
+                        part,
+                        lambda part=part, number=number: enrich_snapshot(
+                            part, saved.copy_path, slide_numbers=(number,), presentation=metadata
+                        ),
+                        any_error=True,
                     )
                     parts[number] = part
                     if not wants_ocr:
@@ -240,12 +278,19 @@ class PowerPointDeckReader:
                 if self._render:
                     # 자동 축소 상자는 파일에 저장된 축소 비율이 화면과 다를 수 있어 직접 계산한다
                     # (사본을 잠깐 고치므로 버리는 사본 모드에서만)
-                    snapshot = refresh_shrunk_text(presentation, snapshot)
+                    snapshot = _step(
+                        "autofit", 0, snapshot, lambda: refresh_shrunk_text(presentation, snapshot)
+                    )
                 timing["extract"] = perf_counter() - step
                 if self._render:
                     step = perf_counter()
-                    snapshot = render_evidence(
-                        presentation, snapshot, saved.copy_path.with_suffix(".png"), stats=stats
+                    snapshot = _step(
+                        "render",
+                        0,
+                        snapshot,
+                        lambda: render_evidence(
+                            presentation, snapshot, saved.copy_path.with_suffix(".png"), stats=stats
+                        ),
                     )
                     timing["render"] = perf_counter() - step
                     # 그림 속 글자 (Windows 문자 인식): 그림이 있는 슬라이드만
@@ -254,7 +299,9 @@ class PowerPointDeckReader:
                         snapshot = read_image_text(presentation, snapshot, saved.copy_path.parent)
                     timing["ocr"] = perf_counter() - step
                 step = perf_counter()
-                result = enrich_snapshot(snapshot, saved.copy_path)
+                result = _step(
+                    "enrich", 0, snapshot, lambda: enrich_snapshot(snapshot, saved.copy_path), any_error=True
+                )
                 timing["enrich"] = perf_counter() - step
                 return result
 
