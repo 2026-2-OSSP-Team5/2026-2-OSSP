@@ -1,0 +1,4 @@
+.venv/
+private_data/
+__pycache__/
+.streamlit/secrets.toml

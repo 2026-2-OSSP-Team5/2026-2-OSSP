@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "reviewed": true,
+  "e1": [
+    {
+      "image": "assets/C02_marked.png",
+      "claims": [
+        {
+          "id": "D01-A",
+          "region": "A",
+          "claim": "상단 “2.3 Cramer 공식” 제목의 글자와 배경 대비가 부족하다.",
+          "fix": "제목의 글자색을 더 진하게 조절한다.",
+          "label": ""
+        },
+        {
+          "id": "D01-B",
+          "region": "B",
+          "claim": "상단 “<Thm> Cramer 공식” 문장이 슬라이드 오른쪽 밖으로 잘려 있다.",
+          "fix": "문장이 화면 안에 들어오도록 왼쪽으로 옮긴다.",
+          "label": ""
+        },
+        {
+          "id": "D01-C",
+          "region": "C",
+          "claim": "아래 해 공식의 분자 B_k 글자가 너무 작다.",
+          "fix": "수식의 비율을 유지하며 해당 수식을 확대한다.",
+          "label": ""
+        }
+      ],
+      "id": "C02"
+    }
+  ],
+  "e2": {
+    "baseline": "assets/HousePrice_original.pptx",
+    "limit_seconds": 1800
+  },
+  "e3": [
+    {
+      "id": "DEMO_PAIR",
+      "condition": "pair",
+      "before": "assets/DEMO_before.png",
+      "after": "assets/DEMO_after.png",
+      "reviewed": true,
+      "questions": [
+        {
+          "id": "demo-q1",
+          "stem": "2월 대출 건수는 몇 권인가요?",
+          "options": [
+            "20권",
+            "40권",
+            "30권"
+          ],
+          "answer": 1
+        },
+        {
+          "id": "demo-q2",
+          "stem": "대출 건수가 가장 적은 달은 언제인가요?",
+          "options": [
+            "1월",
+            "2월",
+            "3월"
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "DEMO_NORMAL",
+      "condition": "normal",
+      "image": "assets/DEMO_after.png",
+      "reviewed": true,
+      "questions": [
+        {
+          "id": "demo-q1",
+          "stem": "2월 대출 건수는 몇 권인가요?",
+          "options": [
+            "20권",
+            "40권",
+            "30권"
+          ],
+          "answer": 1
+        },
+        {
+          "id": "demo-q2",
+          "stem": "대출 건수가 가장 적은 달은 언제인가요?",
+          "options": [
+            "1월",
+            "2월",
+            "3월"
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ]
+}
