@@ -16,7 +16,7 @@ from slideguard.domain.models import DeckSnapshot
 from .autofit import refresh_shrunk_text
 from .copies import saved_pptx_copy
 from .image_text import read_image_text
-from .incremental import measurement_key, slide_fingerprints
+from .incremental import expected_changed_slides, measurement_key, slide_fingerprints
 from .render import render_evidence
 from .session import PowerPointReadSession, _plain_snapshot
 from .snapshot import extract_snapshot
@@ -41,6 +41,29 @@ def _file_sha256(path: Path) -> str | None:
         return digest.hexdigest()
     except OSError:
         return None
+
+
+def _step(stage: str, number: int, part, run, *, any_error: bool = False):
+    """슬라이드 하나에 대한 보조 단계(자동 맞춤 크기·그리기·파일 보강)를 실행.
+
+    그 단계에서 내용 오류가 나면 그 슬라이드는 그 단계 결과만 빠진 채로 계속 검사한다
+    (예: 외부 엑셀에 연결된 차트가 있는 슬라이드에서 PowerPoint가 E_FAIL을 줄 때).
+    PowerPoint 바쁨·연결 끊김은 그대로 올려 보내 파일 단위로 다시 시도한다.
+    any_error=True(파일 보강)는 python-pptx 쪽 오류도 건너뛴다.
+    """
+    from .properties import is_skippable_content_error, where
+
+    try:
+        return run()
+    except ReadInterrupted:
+        raise
+    except Exception as error:
+        if not (any_error and not hasattr(error, "hresult")) and not is_skippable_content_error(error):
+            raise
+        LOGGER.warning(
+            "READ_STEP_SKIPPED | slide=%d | step=%s | reason=%s | at=%s", number, stage, error, where(error)
+        )
+        return part
 
 
 def clear_snapshot_cache() -> None:
@@ -105,10 +128,16 @@ class PowerPointDeckReader:
                     raise ReadInterrupted()
 
             checkpoint()
+            # SlideGuard가 직접 고친 슬라이드를 알려 둔 경우(쪽 나누기 등): 나머지는 ID로 다시 쓴다
+            known_changes = expected_changed_slides(saved.source_path, saved.source_sha256)
             for number in selected:
                 slide_id, digest = fingerprints[number - 1]
                 cache_key = (str(saved.source_path), slide_id, digest, key)
                 cached = self._slide_cache.get(cache_key) if digest else None
+                if cached is None and known_changes is not None and str(slide_id) not in known_changes:
+                    cached = self._latest_by_slide_id(str(saved.source_path), str(slide_id), key)
+                    if cached is not None and digest:
+                        self._remember(cache_key, cached)  # 새 지문으로도 기억 (다음 검사에서 바로 재사용)
                 if cached is None:
                     changed.append(number)
                 else:
@@ -127,22 +156,57 @@ class PowerPointDeckReader:
                     progress(f"read:{number}", len(parts))
                     part = extract_snapshot(presentation, saved, slide_numbers=(number,))
                     if self._render:
-                        part = refresh_shrunk_text(presentation, part)
+                        part = _step(
+                            "autofit", number, part, lambda part=part: refresh_shrunk_text(presentation, part)
+                        )
                         progress(f"render:{number}", len(parts))
-                        part = render_evidence(presentation, part, saved.copy_path.with_suffix(".png"))
-                        if wants_ocr:
-                            part = read_image_text(presentation, part, saved.copy_path.parent)
-                    part = enrich_snapshot(
-                        part, saved.copy_path, slide_numbers=(number,), presentation=metadata
+                        part = _step(
+                            "render",
+                            number,
+                            part,
+                            lambda part=part: render_evidence(
+                                presentation, part, saved.copy_path.with_suffix(".png")
+                            ),
+                        )
+                    part = _step(
+                        "enrich",
+                        number,
+                        part,
+                        lambda part=part, number=number: enrich_snapshot(
+                            part, saved.copy_path, slide_numbers=(number,), presentation=metadata
+                        ),
+                        any_error=True,
                     )
-                    part = _plain_snapshot(part)
                     parts[number] = part
-                    slide_id, digest = fingerprints[number - 1]
-                    if digest:
-                        self._remember((str(saved.source_path), slide_id, digest, key), part)
+                    if not wants_ocr:
+                        # 다 읽은 슬라이드는 바로 기억 → 중간에 양보(중단)해도 다음에 다시 안 읽음
+                        keep(number)
                     progress("read", len(parts))
                     checkpoint()
+                if wants_ocr and changed:
+                    # 그림 속 글자 인식은 바뀐 슬라이드를 모아 파일당 한 번만 (PowerShell 시작에만 약 1초씩 걸림).
+                    # 전에는 슬라이드마다 PowerShell을 새로 띄워서 그림 많은 57쪽 문서가 1분 가까이 더 걸렸다
+                    progress("ocr", len(parts))
+                    together = replace(
+                        parts[changed[0]],
+                        shapes=tuple(s for n in changed for s in parts[n].shapes),
+                        slides=tuple(s for n in changed for s in parts[n].slides),
+                    )
+                    recognised = read_image_text(presentation, together, saved.copy_path.parent)
+                    for number in changed:
+                        parts[number] = replace(
+                            parts[number],
+                            shapes=tuple(s for s in recognised.shapes if s.slide_number == number),
+                        )
+                    for number in changed:
+                        keep(number)  # 문자 인식 결과까지 들어간 뒤에 기억
                 return combine()
+
+            def keep(number):
+                parts[number] = _plain_snapshot(parts[number])
+                slide_id, digest = fingerprints[number - 1]
+                if digest:
+                    self._remember((str(saved.source_path), slide_id, digest, key), parts[number])
 
             def combine():
                 template = parts[selected[0]]
@@ -169,19 +233,28 @@ class PowerPointDeckReader:
             checkpoint()
             progress("check", len(selected))
         LOGGER.info(
-            "INCREMENTAL_READ | file=%s | changed=%d reused=%d total=%d | duration=%.2fs",
+            "INCREMENTAL_READ | file=%s | changed=%d reused=%d total=%d | duration=%.2fs | known_changes=%s",
             Path(path).name,
             len(changed),
             reused,
             len(selected),
             perf_counter() - started,
+            "-" if known_changes is None else ",".join(sorted(known_changes)),
         )
         return snapshot
+
+    def _latest_by_slide_id(self, source, slide_id, key):
+        """같은 문서·같은 슬라이드 ID의 가장 최근 측정 (지문은 따지지 않음)."""
+        for (cached_source, cached_id, _digest, cached_key), snapshot in reversed(self._slide_cache.items()):
+            if cached_source == source and cached_id == slide_id and cached_key == key:
+                return snapshot
+        return None
 
     def _remember(self, key, snapshot):
         self._slide_cache[key] = snapshot
         self._slide_cache.move_to_end(key)
-        while len(self._slide_cache) > 128:
+        # 슬라이드 수가 많은 문서도 이전 측정을 모두 기억할 수 있게 넉넉히 (예전 128장은 큰 문서에서 모자랐음)
+        while len(self._slide_cache) > 2048:
             self._slide_cache.popitem(last=False)
 
     def read(self, path: Path) -> DeckSnapshot:
@@ -220,12 +293,19 @@ class PowerPointDeckReader:
                 if self._render:
                     # 자동 축소 상자는 파일에 저장된 축소 비율이 화면과 다를 수 있어 직접 계산한다
                     # (사본을 잠깐 고치므로 버리는 사본 모드에서만)
-                    snapshot = refresh_shrunk_text(presentation, snapshot)
+                    snapshot = _step(
+                        "autofit", 0, snapshot, lambda: refresh_shrunk_text(presentation, snapshot)
+                    )
                 timing["extract"] = perf_counter() - step
                 if self._render:
                     step = perf_counter()
-                    snapshot = render_evidence(
-                        presentation, snapshot, saved.copy_path.with_suffix(".png"), stats=stats
+                    snapshot = _step(
+                        "render",
+                        0,
+                        snapshot,
+                        lambda: render_evidence(
+                            presentation, snapshot, saved.copy_path.with_suffix(".png"), stats=stats
+                        ),
                     )
                     timing["render"] = perf_counter() - step
                     # 그림 속 글자 (Windows 문자 인식): 그림이 있는 슬라이드만
@@ -234,7 +314,9 @@ class PowerPointDeckReader:
                         snapshot = read_image_text(presentation, snapshot, saved.copy_path.parent)
                     timing["ocr"] = perf_counter() - step
                 step = perf_counter()
-                result = enrich_snapshot(snapshot, saved.copy_path)
+                result = _step(
+                    "enrich", 0, snapshot, lambda: enrich_snapshot(snapshot, saved.copy_path), any_error=True
+                )
                 timing["enrich"] = perf_counter() - step
                 return result
 

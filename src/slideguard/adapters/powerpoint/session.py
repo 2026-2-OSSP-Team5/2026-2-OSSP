@@ -162,11 +162,14 @@ class PowerPointReadSession:
                     try:
 
                         def close():
-                            try:
-                                if discard_probe_edits:
+                            if discard_probe_edits:
+                                try:
                                     presentation.Saved = -1
-                            finally:
-                                presentation.Close()
+                                except Exception:  # noqa: BLE001
+                                    # '수정할 수 없는 프레젠테이션'(편집 제한 글꼴이 포함된 파일 등)은
+                                    # Saved를 바꿀 수 없다. 바뀐 게 저장되지 않는 사본이므로 그냥 닫는다
+                                    pass
+                            presentation.Close()
 
                         self._call(runtime, "close", close, pump=False)
                     except PowerPointSessionError as error:
