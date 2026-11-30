@@ -2404,6 +2404,8 @@ class OverlayController(QObject):
         self._lens_checked = 0.0
         self._lens_window: tuple[int, QRect] | None = None  # 마지막으로 위치를 물은 PowerPoint 창
         self._lens_force = True  # 입력이 없어도 다음 번에 한 번 묻기
+        self._lens_probed_report = None  # 마지막으로 PowerPoint에 물을 때의 검사 결과
+        self._lens_hidden_reason = ""  # 렌즈를 숨긴 이유 (로그로 남겨 원인 찾기)
         # 렌즈 배지의 체크박스: 열린 문서에 바로 적용 / 되돌리기
         self.live_editor = live_editor or LiveEditor()
         self._live_task: LiveEditTask | None = None
@@ -3384,8 +3386,17 @@ class OverlayController(QObject):
         # 사용자가 직접 고치는 중(저장 안 함)이면 타자마다 묻지 않도록 입력이 멈출 때까지 기다린다.
         view = self._lens_view
         quick = view is None or view.saved or self._live_hash is not None
-        if not (self._lens_force or window != self._lens_window or self.activity.due("lens", quick=quick)):
+        # 검사 결과가 새로 나왔으면(쪽 나누기 뒤 재검사 등) 입력이 없어도 한 번 다시 묻는다.
+        # 예전 '저장 안 됨' 상태가 남아 있으면 렌즈가 계속 숨어서 돌아오지 않았다
+        fresh_report = self._lens_report() is not self._lens_probed_report
+        if not (
+            self._lens_force
+            or fresh_report
+            or window != self._lens_window
+            or self.activity.due("lens", quick=quick)
+        ):
             return
+        self._lens_probed_report = self._lens_report()
         self._lens_force = False
         self._lens_window = window
         self._lens_checked = monotonic()
@@ -3417,10 +3428,15 @@ class OverlayController(QObject):
             or target.screen_rect is None
             or not _same_path(view.path, Path(report.deck.source_path))
         ):
+            if report is None and self.overlay._report is not None:
+                self._log_lens_hidden("stale-report")
+            elif view is None and target is not None:
+                self._log_lens_hidden("no-view")
             self._hide_lens()
             return
         if not view.saved and self._live_hash is None:
             # 사용자가 직접 고치고 아직 저장하지 않음: 검사 결과 위치가 맞지 않을 수 있어 숨긴다
+            self._log_lens_hidden("unsaved")
             self._hide_lens()
             return
         client = _to_qt_rect(view.client_pixels, target.monitor_rect, target.screen_rect)
@@ -3443,12 +3459,19 @@ class OverlayController(QObject):
             marks,
             scene_key=(str(Path(report.deck.source_path).resolve()).casefold(), view.slide),
         )
+        self._lens_hidden_reason = ""
         if not self.lens.isVisible():
             self.lens.show()
         _raise_over_powerpoint(self.lens, target)  # PowerPoint 바로 위, SlideGuard 패널 아래
         for handle in self.lens.handles.values():
             if handle.isVisible():
                 _raise_over_powerpoint(handle, target)
+
+    def _log_lens_hidden(self, reason: str):
+        """렌즈를 숨긴 이유가 바뀔 때만 로그에 남긴다 (오버레이가 안 뜰 때 원인 확인용)."""
+        if reason != self._lens_hidden_reason:
+            self._lens_hidden_reason = reason
+            LOGGER.info("LENS_HIDDEN | reason=%s", reason)
 
     def _sync_lens_exclusions(self):
         toolbar = self.overlay

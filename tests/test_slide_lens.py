@@ -1,6 +1,7 @@
 """슬라이드 렌즈(검사 결과를 슬라이드 위에 겹쳐 그리는 오버레이) 테스트. PowerPoint 없이 확인한다."""
 
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -974,3 +975,25 @@ def test_controller_opens_split_dialog_and_marks_report_stale_after_split(
     assert calls[-1][1:] == (1, 3, "가\r나", 1)
     assert navigated == [2] and controller.overlay._report_stale
     assert "나누고 저장했습니다" in controller.overlay.proposal_text.text()
+
+
+def test_lens_returns_after_split_recheck_without_user_input(controller, application, monkeypatch):
+    """나눈 뒤 '저장 안 됨' 화면 상태가 남아 있어도, 새 검사 결과가 나오면 입력 없이 렌즈가 다시 뜬다."""
+    import hashlib
+
+    assert _poll_until_lens(controller, application, 1)
+    controller.activity.due = lambda *_a, **_k: False  # 사용자가 마우스·키보드를 건드리지 않음
+    # 나눈 직후: PowerPoint가 아직 저장 안 됨 상태로 보이고 결과는 재검사 필요
+    controller.views["saved"] = False
+    controller._lens_force = True
+    assert _wait_for(lambda: (controller.poll_powerpoint(), not controller.lens.isVisible())[1], application)
+    controller._after_manual_split(controller.active_path, 2, "split")
+    assert not controller.lens.isVisible()
+    # 자동 저장 → 재검사 완료 (그 사이 사용자 입력 없음)
+    controller.views["saved"] = True
+    path = controller.active_path
+    report = _report(path)
+    report.deck = replace(report.deck, source_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    monkeypatch.setattr(controller, "_hydrate_element_groups", lambda _report: None)
+    controller._on_completed(report)
+    assert _poll_until_lens(controller, application, 1)
