@@ -49,6 +49,21 @@ class ElementGroupsDialog(QDialog):
         self._loading = False
         self._current = None
         self.setWindowTitle("같은 요소 그룹 · 구성원과 위치")
+        self.setStyleSheet("""
+            QTextBrowser {
+                background: #fbfcfe;
+                color: #202938;
+                border: 1px solid #e3e8ef;
+                border-radius: 5px;
+                padding: 6px;
+                selection-background-color: #e7f0ff;
+                selection-color: #1f2937;
+            }
+            QTableCornerButton::section {
+                background: #f7f8fa;
+                border: 1px solid #e1e6ed;
+            }
+        """)
         self.resize(820, 690)
         layout = QVBoxLayout(self)
         layout.addWidget(
