@@ -209,13 +209,14 @@ def test_split_refuses_when_text_changed_after_check(tmp_path):
 
 def test_splitter_uses_open_document_session_and_undo(tmp_path):
     presentation = FakePresentation(["가\r나\r다"])
+    saves = []
 
     class Session:
         def __init__(self, _path):
             pass
 
         def __enter__(self):
-            return type("Doc", (), {"_pres": presentation})()
+            return type("Doc", (), {"_pres": presentation, "save": lambda _self: saves.append(1)})()
 
         def __exit__(self, *args):
             return False
@@ -223,7 +224,9 @@ def test_splitter_uses_open_document_session_and_undo(tmp_path):
     splitter = SlideSplitter(Session)
     splitter.split(str(tmp_path / "deck.pptx"), 1, 3, "가\r나\r다", 1)
     assert presentation.texts() == ["가", "나\r다"]
+    assert saves == [1]  # 나눈 뒤 바로 저장 → 재검사
     splitter.undo()
+    assert saves == [1, 1]
     assert presentation.texts() == ["가\r나\r다"]
     with pytest.raises(ManualSplitUnavailable):
         splitter.undo()  # 되돌리기는 한 번만
@@ -286,8 +289,13 @@ def test_dialog_preselects_recommended_point_and_splits_then_undoes(application)
     )
     try:
         assert dialog.selected_index() == 4
-        assert "[뒤 쪽]" in dialog.list.item(4).text() and "[앞 쪽]" in dialog.list.item(3).text()
-        assert "두 쪽 모두 기준 안" in dialog.summary.text()
+        assert dialog.list.item(4).text().startswith("✂ 여기부터 새 슬라이드")
+        assert "✂" not in dialog.list.item(3).text()
+        # 아래 두 칸에 앞 쪽 / 뒤 쪽 문단이 글로 나뉘어 보인다
+        assert "4. 4번째" in dialog.first_text.text() and "5번째" not in dialog.first_text.text()
+        assert "5. 5번째" in dialog.second_text.text() and "8. 8번째" in dialog.second_text.text()
+        assert "새로 생김" in dialog.second_box.title() and "✔" in dialog.second_box.title()
+        assert "모두 기준 안" in dialog.summary.text()
         dialog._on_action()
         dialog.job.wait()
         application.processEvents()
@@ -299,3 +307,12 @@ def test_dialog_preselects_recommended_point_and_splits_then_undoes(application)
         assert calls[-1] == "undo" and dialog.state == "undone"
     finally:
         dialog.close()
+
+
+def test_undo_refuses_when_user_edited_split_text(tmp_path):
+    presentation = FakePresentation(["가\r나\r다"])
+    record = split_slide(presentation, 1, 3, "가\r나\r다", 1, str(tmp_path / "b.pptx"))
+    presentation.slides[1].Shapes.Item(2).TextFrame.text = "나\r다 고침"
+    with pytest.raises(ManualSplitUnavailable):
+        undo_split(presentation, record)
+    assert presentation.texts() == ["가", "나\r다 고침"]  # 사용자 수정은 그대로

@@ -973,4 +973,4 @@ def test_controller_opens_split_dialog_and_marks_report_stale_after_split(
     assert _wait_for(lambda: dialog.job is None and dialog.state == "split", application)
     assert calls[-1][1:] == (1, 3, "가\r나", 1)
     assert navigated == [2] and controller.overlay._report_stale
-    assert "나눴습니다" in controller.overlay.proposal_text.text()
+    assert "나누고 저장했습니다" in controller.overlay.proposal_text.text()

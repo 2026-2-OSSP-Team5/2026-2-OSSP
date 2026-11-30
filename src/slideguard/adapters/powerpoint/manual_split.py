@@ -1,14 +1,16 @@
 """열려 있는 PowerPoint 문서에서 슬라이드 하나를 사용자가 고른 문단 위치로 두 쪽으로 나눈다.
 
 하는 일 (버튼 한 번)
-  1) 되돌리기용으로 지금 문서 상태를 임시 사본 파일로 저장한다 (원본 파일은 저장하지 않음).
+  1) 되돌리기용으로 지금 문서 상태를 임시 사본 파일로 저장한다.
   2) 슬라이드를 복제한다 → 바로 뒤에 똑같은 슬라이드가 생긴다 (제목·그림·도형 모두 그대로).
   3) 원래 슬라이드의 본문 상자에서는 고른 문단부터 끝까지 지운다 (앞 쪽).
   4) 복제한 슬라이드의 같은 본문 상자에서는 고른 문단 앞까지 지운다 (뒤 쪽).
      상자 위치·크기는 그대로라서 뒤 쪽 글은 앞 쪽 글이 시작하던 바로 그 자리에서 시작한다.
+  5) 문서를 저장한다 → 자동 재검사가 돌고 렌즈가 나눈 결과로 다시 나타난다.
 
 되돌리기
-  나눈 두 슬라이드를 지우고, 1)에서 만든 임시 사본에서 원래 슬라이드를 다시 가져온다.
+  나눈 두 슬라이드를 지우고, 1)에서 만든 임시 사본에서 원래 슬라이드를 다시 가져온 뒤 저장한다.
+  나눈 뒤 사용자가 그 본문을 직접 고쳤다면 그 수정이 사라지지 않도록 되돌리지 않는다.
 
 안전장치
   - 사용자가 PowerPoint에 열어 둔 문서에만 쓴다 (live_edit.OpenDocumentSession).
@@ -42,6 +44,9 @@ class SplitRecord:
     first_id: int  # 앞 쪽 슬라이드의 SlideID (번호가 바뀌어도 변하지 않는 값)
     second_id: int  # 뒤 쪽(새로 생긴) 슬라이드의 SlideID
     backup: str  # 나누기 전 문서 상태를 저장한 임시 사본
+    position: int = 0  # 본문 상자가 슬라이드에서 몇 번째 도형인지 (1부터)
+    head: str = ""  # 나눈 직후 앞 쪽 본문 글
+    tail: str = ""  # 나눈 직후 뒤 쪽 본문 글
 
 
 def _u16(text: str) -> int:
@@ -141,7 +146,9 @@ def split_slide(presentation, slide_number: int, shape_id: int, source_text: str
             raise
         raise ManualSplitUnavailable(f"슬라이드를 나누지 못했습니다: {type(error).__name__}") from error
 
-    return SplitRecord("", slide_number, int(original.SlideID), int(copy.SlideID), backup)
+    return SplitRecord(
+        "", slide_number, int(original.SlideID), int(copy.SlideID), backup, position, head, tail
+    )
 
 
 def _rollback(presentation, original, copy, slide_number: int, backup: str, text: str):
@@ -172,6 +179,17 @@ def undo_split(presentation, record: SplitRecord) -> None:
         raise ManualSplitUnavailable("나눈 슬라이드 중 하나가 지워져서 되돌릴 수 없습니다.") from error
     if int(first.SlideIndex) + 1 != int(second.SlideIndex):
         raise ManualSplitUnavailable("나눈 두 슬라이드의 순서가 바뀌어서 되돌릴 수 없습니다.")
+    # 나눈 뒤 사용자가 본문을 더 고쳤다면, 되돌리면 그 수정이 사라지므로 하지 않는다
+    if record.position:
+        try:
+            first_text = _text(first.Shapes.Item(record.position))
+            second_text = _text(second.Shapes.Item(record.position))
+        except Exception as error:  # noqa: BLE001
+            raise ManualSplitUnavailable("나눈 본문 상자를 찾지 못해 되돌릴 수 없습니다.") from error
+        if not _same(first_text, record.head) or not _same(second_text, record.tail):
+            raise ManualSplitUnavailable(
+                "나눈 뒤 본문을 직접 고쳐서 되돌리지 않았습니다. PowerPoint의 실행 취소(Ctrl+Z)를 이용해 주세요."
+            )
     if not os.path.exists(record.backup):
         raise ManualSplitUnavailable("되돌리기용 사본이 없어 되돌릴 수 없습니다.")
     slide_number = int(first.SlideIndex)
@@ -197,13 +215,25 @@ class SlideSplitter:
         try:
             with self.session_factory(path) as document:
                 record = split_slide(document._pres, slide, shape_id, source_text, index, backup)
+                # 바로 저장 → 재검사가 돌아서 렌즈(배지)가 나눈 결과로 다시 나타난다.
+                # 되돌리기용 사본은 따로 있으므로 '나누기 되돌리기'는 저장 뒤에도 된다.
+                document.save()
         except LiveEditUnavailable as error:
             self.forget()
             raise ManualSplitUnavailable(str(error)) from error
         except Exception:
             self.forget()
             raise
-        self.last = SplitRecord(path, record.slide, record.first_id, record.second_id, record.backup)
+        self.last = SplitRecord(
+            path,
+            record.slide,
+            record.first_id,
+            record.second_id,
+            record.backup,
+            record.position,
+            record.head,
+            record.tail,
+        )
         return self.last
 
     def undo(self) -> None:
@@ -213,6 +243,7 @@ class SlideSplitter:
         try:
             with self.session_factory(record.path) as document:
                 undo_split(document._pres, record)
+                document.save()  # 되돌린 상태로 저장 → 다시 검사
         except LiveEditUnavailable as error:
             raise ManualSplitUnavailable(str(error)) from error
         self.forget()

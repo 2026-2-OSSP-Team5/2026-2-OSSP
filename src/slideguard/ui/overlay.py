@@ -2834,9 +2834,12 @@ class OverlayController(QObject):
             if report.policy_key is None or report.policy_key == build_analysis_policy(path).cache_key:
                 self._hydrate_element_groups(report)
                 self.overlay.show_report(report, skip_reasons)
-                # 새 검사 결과가 나오면 이전 쪽 나누기의 되돌리기 기록은 버린다
-                # (저장 뒤 사용자가 더 고쳤을 수 있으므로 그 위에 되돌리기를 하지 않는다)
-                self._close_split_dialog()
+                # 새 결과가 나왔으니 PowerPoint에 지금 슬라이드·저장 상태를 다시 묻는다.
+                # (예전 상태 '저장 안 됨'이 남아 있으면 렌즈가 계속 숨겨져 돌아오지 않았음)
+                self._lens_force = True
+                self._lens_checked = 0.0
+                if self._lens_target is not None:
+                    self._update_lens(self._lens_target)
 
     def _hydrate_element_groups(self, report):
         try:
@@ -3572,6 +3575,7 @@ class OverlayController(QObject):
         dialog = SlideSplitDialog(plan, on_split=split, on_undo=self.slide_splitter.undo, parent=self.overlay)
         dialog.split_finished.connect(lambda number: self._after_manual_split(path, number, "split"))
         dialog.undo_finished.connect(lambda number: self._after_manual_split(path, number, "undo"))
+        dialog.finished.connect(lambda _result: self._split_dialog_closed(dialog))
         self._split_dialog = dialog
         dialog.show()
         dialog.raise_()
@@ -3584,13 +3588,22 @@ class OverlayController(QObject):
         self._live_hash = None
         self.lens.clear_notes()
         message = (
-            "슬라이드를 두 쪽으로 나눴습니다. PowerPoint에서 저장하면 나눈 결과로 다시 검사합니다."
+            "슬라이드를 두 쪽으로 나누고 저장했습니다. 나눈 결과로 다시 검사하는 중입니다."
             if action == "split"
-            else "쪽 나누기를 되돌렸습니다. PowerPoint에서 저장하면 다시 검사합니다."
+            else "쪽 나누기를 되돌리고 저장했습니다. 다시 검사하는 중입니다."
         )
         self.overlay.mark_report_stale(message)
         self._hide_lens()
         self.slide_navigator(path, slide)  # 결과 슬라이드를 바로 보여 준다
+        # 나눈 뒤 바로 저장했으므로 곧 재검사가 돈다. 렌즈는 새 결과가 나오면 다시 나타난다
+        self._lens_view = None
+        self._lens_force = True
+
+    def _split_dialog_closed(self, dialog):
+        """사용자가 쪽 나누기 창을 닫으면 되돌리기 기록(임시 사본)도 지운다."""
+        if self._split_dialog is dialog:
+            self._split_dialog = None
+            self.slide_splitter.forget()
 
     def _close_split_dialog(self):
         dialog = self._split_dialog

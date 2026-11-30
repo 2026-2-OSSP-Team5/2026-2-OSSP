@@ -1,8 +1,10 @@
 """'쪽 나누기' 창: 사용자가 다음 쪽에서 시작할 문단을 고르고 버튼 한 번으로 슬라이드를 나눈다.
 
 화면 구성
-  - 본문 상자의 문단 목록. 문단 하나를 고르면 그 문단부터 아래는 [뒤 쪽], 위는 [앞 쪽]으로 표시된다.
-  - 고른 위치로 나눴을 때 앞 쪽·뒤 쪽의 예상 줄 수·글자 수 (기준과 비교)
+  - 위: 본문 상자의 문단 목록 (번호를 붙여 보여 줌). 고른 문단 앞에 '✂ 여기부터 새 슬라이드'가 붙는다.
+  - 아래: 나눈 결과 미리보기 두 칸. 왼쪽 '앞 쪽'과 오른쪽 '뒤 쪽(새 슬라이드)'에 어떤 문단이
+    들어가는지 글로 그대로 보여 주고, 칸 제목에 예상 줄 수·글자 수와 기준 통과 여부를 적는다.
+    (색으로만 구분하면 어느 문장이 어느 쪽인지 알아보기 어려워서 글로 나눠 보여 준다)
   - [여기서 나누기] 버튼 → 나눈 뒤에는 [나누기 되돌리기] 버튼으로 바뀐다.
 
 PowerPoint 작업(COM)은 시간이 걸릴 수 있어 화면이 멈추지 않도록 작업 스레드에서 한다.
@@ -13,9 +15,9 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QDialog,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -26,8 +28,7 @@ from PySide6.QtWidgets import (
 
 from slideguard.planning.manual_split import SplitPlan, SplitPoint, preview
 
-FIRST_COLOR = QColor("#1F3B63")  # 앞 쪽 문단 배경
-SECOND_COLOR = QColor("#3D2A10")  # 뒤 쪽 문단 배경
+CUT_MARK = "✂ 여기부터 새 슬라이드 ▶ "
 
 
 class _Job(QThread):
@@ -49,21 +50,17 @@ class _Job(QThread):
 
 
 def point_summary(point: SplitPoint, plan: SplitPlan) -> str:
-    """'앞 쪽 4줄·62자 / 뒤 쪽 3줄·55자 (기준 6줄·100자)' 같은 안내 문장."""
+    """고른 위치로 나눴을 때의 한 줄 결론 (자세한 숫자는 아래 두 칸 제목에 있음)."""
     limits = plan.limits
-    text = (
-        f"앞 쪽 {point.first_lines}줄·{point.first_chars}자  /  "
-        f"뒤 쪽 {point.second_lines}줄·{point.second_chars}자  "
-        f"(기준 {limits.max_lines}줄·{limits.max_chars}자, 예상치)"
-    )
+    base = f"기준: 한 슬라이드 {limits.max_lines}줄·{limits.max_chars}자 이내 (줄 수·글자 수는 예상치)\n"
     if point.fits:
-        return text + "\n두 쪽 모두 기준 안에 들어옵니다."
+        return base + "두 슬라이드 모두 기준 안에 들어옵니다."
     over = []
     if point.first_lines > limits.max_lines or point.first_chars > limits.max_chars:
         over.append("앞 쪽")
     if point.second_lines > limits.max_lines or point.second_chars > limits.max_chars:
         over.append("뒤 쪽")
-    return text + f"\n{'·'.join(over)}은 아직 기준을 넘습니다. 나눈 뒤 그 쪽을 한 번 더 나눌 수 있습니다."
+    return base + f"{'·'.join(over)}은 아직 기준을 넘습니다. 나눈 뒤 그 슬라이드를 한 번 더 나눌 수 있습니다."
 
 
 class SlideSplitDialog(QDialog):
@@ -89,12 +86,13 @@ class SlideSplitDialog(QDialog):
         self.state = "choose"  # choose(고르는 중) → split(나눈 뒤) → undone(되돌린 뒤)
 
         self.setWindowTitle(f"쪽 나누기 · 슬라이드 {plan.slide}")
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(640)
 
         layout = QVBoxLayout(self)
         guide = QLabel(
-            f"‘{plan.shape_name}’ 상자에서 <b>다음 쪽에서 시작할 문단</b>을 고르세요.<br>"
-            "제목·그림·다른 상자는 두 쪽 모두에 그대로 남고, 뒤 쪽 글은 같은 자리에서 시작합니다."
+            f"‘{plan.shape_name}’ 상자에서 <b>새 슬라이드의 첫 문단</b>을 고르세요. "
+            "고른 문단부터 끝까지가 바로 뒤에 생기는 새 슬라이드로 옮겨집니다.<br>"
+            "제목·그림·다른 상자는 두 슬라이드 모두에 그대로 남고, 옮긴 글은 같은 자리에서 시작합니다."
         )
         guide.setWordWrap(True)
         layout.addWidget(guide)
@@ -109,6 +107,14 @@ class SlideSplitDialog(QDialog):
             self.list.addItem(item)
         self.list.currentRowChanged.connect(self._on_row_changed)
         layout.addWidget(self.list, 1)
+
+        # 나눈 결과 미리보기: 앞 쪽 / 뒤 쪽(새 슬라이드)에 들어갈 문단을 글로 보여 준다
+        pages = QHBoxLayout()
+        self.first_box, self.first_text = self._page_box()
+        self.second_box, self.second_text = self._page_box()
+        pages.addWidget(self.first_box, 1)
+        pages.addWidget(self.second_box, 1)
+        layout.addLayout(pages, 1)
 
         self.summary = QLabel()
         self.summary.setWordWrap(True)
@@ -131,6 +137,47 @@ class SlideSplitDialog(QDialog):
         self._refresh_rows()
 
     # ------------------------------------------------------------ 표시
+    @staticmethod
+    def _page_box():
+        """미리보기 칸 하나 (제목 있는 테두리 + 문단 글)."""
+        box = QGroupBox()
+        text = QLabel()
+        text.setWordWrap(True)
+        text.setTextFormat(Qt.TextFormat.PlainText)
+        text.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        inner = QVBoxLayout(box)
+        inner.addWidget(text)
+        return box, text
+
+    def _numbered(self, paragraph) -> str:
+        return f"{paragraph.index + 1}. {preview(paragraph.text) or '(빈 줄)'}"
+
+    def _refresh_pages(self):
+        """아래 두 칸(앞 쪽 / 뒤 쪽)에 들어갈 문단과 예상 줄 수·글자 수를 보여 준다."""
+        chosen = self.selected_index()
+        slide = self.plan.slide
+        limits = self.plan.limits
+        if chosen is None:
+            self.first_box.setTitle(f"앞 쪽 · 슬라이드 {slide}")
+            self.second_box.setTitle(f"뒤 쪽 · 슬라이드 {slide + 1} (새로 생김)")
+            self.first_text.setText("")
+            self.second_text.setText("")
+            return
+        point = self.points[chosen]
+        before = [self._numbered(p) for p in self.plan.paragraphs if p.index < chosen and p.text.strip()]
+        after = [self._numbered(p) for p in self.plan.paragraphs if p.index >= chosen and p.text.strip()]
+
+        def title(name, lines, chars):
+            ok = lines <= limits.max_lines and chars <= limits.max_chars
+            return f"{name} · {lines}줄·{chars}자 {'✔ 기준 안' if ok else '⚠ 아직 많음'}"
+
+        self.first_box.setTitle(title(f"앞 쪽 · 슬라이드 {slide}", point.first_lines, point.first_chars))
+        self.second_box.setTitle(
+            title(f"뒤 쪽 · 슬라이드 {slide + 1} (새로 생김)", point.second_lines, point.second_chars)
+        )
+        self.first_text.setText("\n".join(before))
+        self.second_text.setText("\n".join(after))
+
     def selected_index(self) -> int | None:
         item = self.list.currentItem()
         if item is None:
@@ -139,24 +186,16 @@ class SlideSplitDialog(QDialog):
         return index if index in self.points else None
 
     def _refresh_rows(self):
-        """선택 위치 기준으로 각 문단 앞에 [앞 쪽]/[뒤 쪽] 표시를 붙인다."""
+        """문단 목록: 번호 + 글. 고른 문단 앞에만 '✂ 여기부터 새 슬라이드'를 붙인다."""
         chosen = self.selected_index()
         for row in range(self.list.count()):
             item = self.list.item(row)
             paragraph = self.plan.paragraphs[row]
-            text = preview(paragraph.text) or "(빈 줄)"
-            if chosen is None:
-                side, color = "", None
-            elif paragraph.index < chosen:
-                side, color = "[앞 쪽] ", FIRST_COLOR
-            else:
-                side, color = "[뒤 쪽] ", SECOND_COLOR
             point = self.points.get(paragraph.index)
-            mark = "  ★추천" if point is not None and point.recommended else ""
-            cut = "✂ " if paragraph.index == chosen else "   "
-            item.setText(f"{cut}{side}{text}{mark}")
-            if color is not None:
-                item.setBackground(color)
+            mark = "   (추천 위치)" if point is not None and point.recommended else ""
+            cut = CUT_MARK if paragraph.index == chosen else ""
+            item.setText(f"{cut}{self._numbered(paragraph)}{mark}")
+        self._refresh_pages()
 
     def _on_row_changed(self, _row: int):
         if self.state != "choose":
@@ -205,15 +244,15 @@ class SlideSplitDialog(QDialog):
         if self.state == "choose":
             self.state = "split"
             self.summary.setText(
-                f"슬라이드 {slide}을 {slide}쪽·{slide + 1}쪽 두 장으로 나눴습니다.\n"
-                "PowerPoint에서 저장하면 나눈 결과로 다시 검사합니다. 마음에 들지 않으면 되돌릴 수 있습니다."
+                f"슬라이드 {slide}을 {slide}쪽·{slide + 1}쪽 두 장으로 나누고 저장했습니다.\n"
+                "나눈 결과로 다시 검사합니다. 마음에 들지 않으면 이 창이 열려 있는 동안 되돌릴 수 있습니다."
             )
             self.action_button.setText("나누기 되돌리기")
             self.action_button.setEnabled(True)
             self.split_finished.emit(slide + 1)
         else:
             self.state = "undone"
-            self.summary.setText("나누기 전으로 되돌렸습니다. 저장하면 다시 검사합니다.")
+            self.summary.setText("나누기 전으로 되돌리고 저장했습니다. 다시 검사합니다.")
             self.action_button.setEnabled(False)
             self.undo_finished.emit(slide)
 
