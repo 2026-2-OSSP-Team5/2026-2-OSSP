@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
 
 from slideguard.adapters import startup
 from slideguard.adapters.powerpoint.live_edit import LiveEditor, LiveEditUnavailable
+from slideguard.adapters.powerpoint.manual_split import SlideSplitter
 from slideguard.adapters.watching.paths import accepts_path, presentation_paths
 from slideguard.application.ports import FileRemoved
 from slideguard.bootstrap import (
@@ -95,12 +96,14 @@ from slideguard.planning.element_groups import (
     grouped_findings,
     proposal_options,
 )
+from slideguard.planning.manual_split import ManualSplitUnavailable, build_plan
 from slideguard.ui.analysis_tasks import SplitProposalWorker, progress_text
 from slideguard.ui.element_groups import ElementGroupsDialog
 from slideguard.ui.finding_details import FindingDetailsDialog, TechnicalDetailsDialog, describe_finding
 from slideguard.ui.object_locks import ObjectLocksEditor
 from slideguard.ui.preview import render_slide_previews
 from slideguard.ui.slide_lens import InputActivity, SlideLens, SlideView, SlideViewProbe, build_marks
+from slideguard.ui.split_dialog import SlideSplitDialog
 from slideguard.ui.user_text import change_text, friendly_error, friendly_reason, readability_label
 
 # 설정 창 '색약 맞춤' 목록: (저장 값, 보이는 이름). 저장 값은 domain/policy.py COLOR_VISION_KINDS의 키
@@ -2381,6 +2384,7 @@ class OverlayController(QObject):
         slide_view_reader=None,
         live_editor=None,
         input_activity=None,
+        slide_splitter=None,
     ):
         super().__init__()
         self.overlay = OverlayWidget()
@@ -2407,6 +2411,10 @@ class OverlayController(QObject):
         self.lens.option_toggled.connect(self.toggle_live_edit)
         self.lens.group_requested.connect(self.show_element_groups)
         self._groups_dialog = None
+        # 정보 밀도 배지의 '쪽 나누기': 사용자가 고른 문단에서 슬라이드를 두 쪽으로 나눈다
+        self.slide_splitter = slide_splitter or SlideSplitter()
+        self.lens.split_requested.connect(self.show_slide_split)
+        self._split_dialog: SlideSplitDialog | None = None
         self._live_queue: list[tuple[tuple[str, ...], bool]] = []  # 적용 중에 들어온 체크 (차례로 처리)
         # PowerPoint에 COM으로 묻는 일은 사용자 입력 뒤에만 (가만히 있을 때 바쁜 커서가 계속 돌지 않게)
         self.activity = input_activity or InputActivity()
@@ -2826,6 +2834,9 @@ class OverlayController(QObject):
             if report.policy_key is None or report.policy_key == build_analysis_policy(path).cache_key:
                 self._hydrate_element_groups(report)
                 self.overlay.show_report(report, skip_reasons)
+                # 새 검사 결과가 나오면 이전 쪽 나누기의 되돌리기 기록은 버린다
+                # (저장 뒤 사용자가 더 고쳤을 수 있으므로 그 위에 되돌리기를 하지 않는다)
+                self._close_split_dialog()
 
     def _hydrate_element_groups(self, report):
         try:
@@ -3533,10 +3544,70 @@ class OverlayController(QObject):
             ids, checked = self._live_queue.pop(0)
             self.toggle_live_edit(ids, checked)
 
+    # ---------------------------------------------------------- 쪽 나누기 (정보 밀도)
+
+    def show_slide_split(self, key: str):
+        """렌즈의 정보 밀도 배지에서 '쪽 나누기'를 눌렀을 때: 나눌 위치를 고르는 창을 연다."""
+        report = self._lens_report()
+        if report is None:
+            return
+        if self._live_task is not None or self.live_editor.applied_ids:
+            # 체크로 적용한 수정의 되돌리기 정보는 슬라이드 번호로 저장되어 있어, 쪽이 늘어나면 어긋난다
+            self.lens.set_note(
+                key, "체크로 적용한 수정을 먼저 PowerPoint에서 저장(재검사)하거나 해제한 뒤 나눠 주세요."
+            )
+            return
+        path = Path(report.deck.source_path)
+        slide = _slide_number(key)
+        try:
+            plan = build_plan(report.deck, slide, build_analysis_policy(path).density_limits)
+        except ManualSplitUnavailable as error:
+            self.lens.set_note(key, str(error))
+            return
+        self._close_split_dialog()
+
+        def split(index: int):
+            self.slide_splitter.split(str(path), plan.slide, plan.shape_id, plan.source_text, index)
+
+        dialog = SlideSplitDialog(plan, on_split=split, on_undo=self.slide_splitter.undo, parent=self.overlay)
+        dialog.split_finished.connect(lambda number: self._after_manual_split(path, number, "split"))
+        dialog.undo_finished.connect(lambda number: self._after_manual_split(path, number, "undo"))
+        self._split_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _after_manual_split(self, path: Path, slide: int, action: str):
+        """나누기·되돌리기가 끝난 뒤: 슬라이드 번호가 바뀌었으므로 이전 검사 결과를 '재검사 필요'로."""
+        LOGGER.info("MANUAL_SPLIT | file=%s | action=%s | slide=%d", path.name, action, slide)
+        self.live_editor.forget()
+        self._live_hash = None
+        self.lens.clear_notes()
+        message = (
+            "슬라이드를 두 쪽으로 나눴습니다. PowerPoint에서 저장하면 나눈 결과로 다시 검사합니다."
+            if action == "split"
+            else "쪽 나누기를 되돌렸습니다. PowerPoint에서 저장하면 다시 검사합니다."
+        )
+        self.overlay.mark_report_stale(message)
+        self._hide_lens()
+        self.slide_navigator(path, slide)  # 결과 슬라이드를 바로 보여 준다
+
+    def _close_split_dialog(self):
+        dialog = self._split_dialog
+        if dialog is not None and dialog.job is not None:
+            return  # PowerPoint 작업 중이면 끝날 때까지 기록(되돌리기용 사본)을 지우지 않는다
+        self._split_dialog = None
+        if dialog is not None:
+            dialog.close()
+        self.slide_splitter.forget()
+
     def stop(self):
         self._stopping = True
         if self._groups_dialog is not None:
             self._groups_dialog.close()
+        if self._split_dialog is not None and self._split_dialog.job is not None:
+            self._split_dialog.job.wait()
+        self._close_split_dialog()
         if self._split_worker is not None:
             self._split_worker.requestInterruption()
             self._split_worker.wait()

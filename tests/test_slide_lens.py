@@ -622,7 +622,7 @@ def test_density_has_a_separate_slide_wide_badge(tmp_path):
     assert marks["1:9"].title == "여백" and marks["1:9"].more == 0
     assert marks["1:density"].title == "정보 밀도" and marks["1:density"].more == 0
     assert "전체" in marks["1:density"].value and "합산" in marks["1:density"].message
-    assert "수정안 만들기" in marks["1:density"].unavailable_reason
+    assert "쪽 나누기" in marks["1:density"].unavailable_reason
 
 
 def test_slide_wide_density_does_not_hide_the_box_own_problem():
@@ -649,7 +649,7 @@ def test_density_badge_shows_latest_split_failure_and_existing_split_route():
     report.proposal_notes.clear()
     report.proposals.append(ChangeProposal("slide.split@2:7", finding.id, "2:7", "slide.split", 1, 3, 0.5))
     [mark] = build_marks(report, 2)
-    assert "검증된 슬라이드 분할안" in mark.unavailable_reason and mark.options == ()
+    assert "검증된 자동 분할안" in mark.unavailable_reason and mark.options == ()
 
 
 def _pointer(widget, kind, local, global_point, buttons):
@@ -929,3 +929,48 @@ def test_change_badge_explains_why_the_colour_changes():
     assert "명암비" in reason and "→" in reason and "기준 4.5:1" in reason
     [mark] = build_marks(report, 1, selected_ids={"prop@1:5"})
     assert "왜 바꾸나요?" in mark.message
+
+
+def test_controller_opens_split_dialog_and_marks_report_stale_after_split(
+    controller, application, monkeypatch
+):
+    from slideguard.domain.policy import DensityThreshold
+    from slideguard.planning.manual_split import Paragraph, SplitPlan, SplitPoint
+
+    paragraphs = (Paragraph(0, "가", 1, 1), Paragraph(1, "나", 1, 1))
+    plan = SplitPlan(
+        1,
+        3,
+        "본문",
+        "가\r나",
+        paragraphs,
+        (SplitPoint(1, 1, 1, 1, 1, True, True),),
+        DensityThreshold(100, 6),
+        0,
+        0,
+    )
+    monkeypatch.setattr(overlay, "build_plan", lambda *_a: plan)
+    calls = []
+
+    class FakeSplitter:
+        def split(self, *args):
+            calls.append(args)
+
+        def undo(self):
+            pass
+
+        def forget(self):
+            calls.append("forget")
+
+    controller.slide_splitter = FakeSplitter()
+    navigated = []
+    controller.slide_navigator = lambda path, slide: navigated.append(slide) or True
+    assert _poll_until_lens(controller, application, 1)
+    controller.lens.split_requested.emit("1:density")
+    dialog = controller._split_dialog
+    assert dialog is not None and dialog.selected_index() == 1
+    dialog._on_action()
+    assert _wait_for(lambda: dialog.job is None and dialog.state == "split", application)
+    assert calls[-1][1:] == (1, 3, "가\r나", 1)
+    assert navigated == [2] and controller.overlay._report_stale
+    assert "나눴습니다" in controller.overlay.proposal_text.text()
