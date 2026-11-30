@@ -47,7 +47,6 @@ from slideguard.planning.color import (
     harmony_score,
     nearest_passing_color,
     relative_luminance,
-    saturation,
     vision_ratio,
     worst_contrast_over_unknown,
 )
@@ -119,8 +118,6 @@ STRENGTH_PROFILES = {
 }
 LEVEL_ORDER = ("passive", "balanced", "aggressive")
 
-# 채도가 이 값 이상인 글자색은 브랜드색·강조색으로 보고 '디자인'으로 분류 (팀 결정)
-CHROMATIC_SATURATION = 0.3
 # 앞뒤 순서만 바꾸는 변경의 비용 (색·크기·위치는 그대로라 작게 잡음)
 Z_ORDER_COST = 0.05
 # 글씨체 교체 비용 (분위기가 바뀌는 큰 변경 → 중간 수정 예산으로는 안 됨, 팀 결정)
@@ -458,13 +455,10 @@ class RuleBasedPlanner:
         if info.rule in (Rule.FONT_FAMILY, Rule.HIERARCHY):
             return Category.DESIGN
         if info.rule == Rule.CONTRAST:
-            if info.values.get("color_vision"):
-                return Category.READABILITY  # 색약 접근성: 강조색이라도 디자인 예산으로 막지 않음
-            if _is_photo_text(info):
-                return Category.DESIGN
-            fg = info.values.get("foreground")
-            if fg is not None and saturation(fg) >= CHROMATIC_SATURATION:
-                return Category.DESIGN  # 브랜드색·강조색 글씨
+            # 명암비는 강조색·사진 위 글씨여도 항상 수정 후보를 만든다 (팀 결정).
+            # 후보는 체크박스라 사용자가 디자인을 지키고 싶으면 체크하지 않으면 되기 때문이다.
+            # (예전에는 채도 높은 글자색을 '디자인'으로 보고 최소 수정에서 후보를 만들지 않았음)
+            return Category.READABILITY
         return Category.READABILITY
 
     def _review_reason(self, info: FindingInfo, standards: Standards) -> str:

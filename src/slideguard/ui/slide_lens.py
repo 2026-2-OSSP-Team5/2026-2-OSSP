@@ -268,6 +268,17 @@ def build_marks(
         if items and items[0].rule_id == "layout.density":
             value, target = metric_text(items[0])
             message = f"{value} · {target}\n{message}"
+        if options:
+            # 다른 판정의 후보만 있고 이 판정에는 후보가 없을 때, 왜 없는지 함께 보여 준다
+            # (예: 명암비 판정인데 체크 항목은 글자 크기뿐이라 무엇을 고치는지 헷갈리던 문제)
+            missing = []
+            for item in items:
+                if item.id in skip_reasons:
+                    missing.append(
+                        f"※ {rule_title(item)}: 수정 후보 없음 — {friendly_reason(skip_reasons[item.id])}"
+                    )
+            if missing:
+                message = "\n".join([message, *dict.fromkeys(missing)]) if message else "\n".join(missing)
         if active:
             # 바꾸는 이유: '명암비 2.1:1 → 4.6:1 (기준 4.5:1)'처럼 수정 전후 수치를 판정 설명 뒤에 붙임
             reason = change_reason(
@@ -1210,7 +1221,7 @@ class BadgeHandle(QWidget):
         )
         message = None
         if message_text:
-            lines = min(4, max(1, _wrapped_lines(message_text, font, inner)))
+            lines = min(6, max(1, _wrapped_lines(message_text, font, inner)))
             message = QRectF(12, y, inner, lines * QFontMetricsF(font).lineSpacing())
             y = message.bottom() + 8
         rows = []

@@ -68,15 +68,13 @@ def test_gray_body_text_is_fixed_even_at_passive():
     assert contrast_ratio(p.after, "FFFFFF") >= 4.5
 
 
-def test_brand_color_text_left_at_passive_fixed_from_balanced():
+def test_brand_color_text_gets_contrast_fix_even_at_passive():
+    """강조색 글씨도 명암비 수정 후보를 만든다 (체크박스라 원하지 않으면 체크하지 않으면 됨)."""
     finding = contrast("2E86DE")
     passive = plan(deck(text_shape("2E86DE")), [finding], strength="passive")
-    assert passive.proposals == []
-    assert "디자인 영역으로 보고 유지" in passive.skipped[0].reason
-
-    balanced = plan(deck(text_shape("2E86DE")), [finding], strength="balanced")
-    assert balanced.proposals[0].category == Category.DESIGN
-    assert contrast_ratio(balanced.proposals[0].after, "FFFFFF") >= 4.5  # B 기준 (일반 글자)
+    assert passive.proposals[0].category == Category.READABILITY
+    assert passive.proposals[0].prop == Property.FONT_COLOR
+    assert contrast_ratio(passive.proposals[0].after, "FFFFFF") >= 4.5  # B 기준 (일반 글자)
 
 
 def test_position_changes_need_balanced_level():
@@ -112,11 +110,10 @@ def test_photo_text_gets_scrim_only_at_aggressive():
     assert worst_contrast_over_unknown("FFFFFF", p.after["color"], alpha) >= 3.0  # B 기준 (큰 글자)
 
 
-def test_small_design_budget_does_not_lower_the_standard():
-    # 연한 하늘색 브랜드 글씨를 6:1까지 진하게 하려면 큰 변경 → 중간 수정에서는 타협하지 않고 남김
+def test_light_brand_color_is_still_fixed_to_the_standard():
+    # 연한 하늘색 글씨도 기준을 낮추지 않고 기준을 넘는 가장 가까운 색을 제안한다
     result = plan(deck(text_shape("4FC3F7")), [contrast("4FC3F7")], strength="balanced")
-    assert result.proposals == []
-    assert "디자인 영역 수정 예산 초과" in result.skipped[0].reason
+    assert result.proposals and contrast_ratio(result.proposals[0].after, "FFFFFF") >= 4.5
 
 
 def test_unmeasurable_without_photo_info_is_not_guessed():

@@ -997,3 +997,17 @@ def test_lens_returns_after_split_recheck_without_user_input(controller, applica
     monkeypatch.setattr(controller, "_hydrate_element_groups", lambda _report: None)
     controller._on_completed(report)
     assert _poll_until_lens(controller, application, 1)
+
+
+def test_badge_explains_finding_without_its_own_candidate(tmp_path):
+    """명암비 판정 + 글자 크기 후보만 있을 때, 명암비에 후보가 없는 이유를 함께 보여 준다."""
+    report = _report(tmp_path / "d.pptx")
+    contrast = next(f for f in report.findings if f.id == "typography:1:2:1")
+    overlap = next(f for f in report.findings if f.id == "layout.overlap:1:2:1:3")
+    mark = next(
+        m
+        for m in build_marks(report, 1, skip_reasons={overlap.id: "겹침은 의도한 배치일 수 있어 사람이 판단"})
+        if m.key == "1:2"
+    )
+    assert mark.options and contrast.id
+    assert "수정 후보 없음" in mark.message and "겹침" in mark.message
