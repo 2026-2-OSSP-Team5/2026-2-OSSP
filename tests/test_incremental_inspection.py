@@ -353,3 +353,103 @@ def test_image_text_runs_once_per_file_not_once_per_slide(tmp_path, monkeypatch)
     assert calls == [[1, 2, 3, 4, 5]]
     assert [s.slide_number for s in result.shapes] == [1, 2, 3, 4, 5]
     assert all(dict(s.properties).get("image_text") == "[]" for s in result.shapes)
+
+
+def _rename_slide_parts(path, mapping):
+    """PowerPoint가 저장할 때처럼 슬라이드 파일 이름만 바꾼다 (내용·순서는 그대로)."""
+    import re
+
+    with ZipFile(path) as archive:
+        parts = {entry.filename: archive.read(entry.filename) for entry in archive.infolist()}
+
+    def rename(name):
+        match = re.fullmatch(r"ppt/slides/(_rels/)?slide(\d+)\.xml(\.rels)?", name)
+        if match and int(match[2]) in mapping:
+            return f"ppt/slides/{match[1] or ''}slide{mapping[int(match[2])]}.xml{match[3] or ''}"
+        return name
+
+    def fix(value):
+        # 다른 파일 안의 'slideN.xml' 참조도 같이 바꾼다 (임시 표시를 거쳐 서로 바꾸기)
+        for old, new in mapping.items():
+            value = value.replace(f"slide{old}.xml".encode(), f"@@{new}@@".encode())
+        for new in mapping.values():
+            value = value.replace(f"@@{new}@@".encode(), f"slide{new}.xml".encode())
+        return value
+
+    renamed = {rename(name): fix(value) for name, value in parts.items()}
+    with ZipFile(path, "w") as archive:
+        for name, value in renamed.items():
+            archive.writestr(name, value)
+
+
+def test_renamed_slide_parts_keep_their_fingerprints(tmp_path):
+    """쪽 나누기·슬라이드 끼우기 뒤 PowerPoint가 파일 이름을 다시 매겨도 그 슬라이드는 다시 읽지 않는다."""
+    path = deck_file(tmp_path / "deck.pptx")
+    before = dict(slide_fingerprints(path))
+    _rename_slide_parts(path, {1: 3, 3: 1})
+    after = dict(slide_fingerprints(path))
+    assert after == before
+
+
+def test_inserted_slide_only_changes_its_own_fingerprint(tmp_path):
+    first = deck_file(tmp_path / "a.pptx")
+    before = [digest for _id, digest in slide_fingerprints(first)]
+    deck = Presentation()
+    for text in ["Body 0", "Body 1", "새로 나눈 쪽", "Body 2"]:
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        slide.shapes.add_textbox(0, 0, 2000000, 1000000).text = text
+    second = tmp_path / "b.pptx"
+    deck.save(second)
+    after = [digest for _id, digest in slide_fingerprints(second)]
+    assert after[0] == before[0] and after[1] == before[1] and after[3] == before[2]
+    assert after[2] not in before
+
+
+def test_section_list_change_does_not_invalidate_slides(tmp_path):
+    """구역(섹션)에 슬라이드 번호가 적혀 있어도, 그 목록만 바뀐 것은 다시 검사할 이유가 아니다."""
+    path = deck_file(tmp_path / "deck.pptx")
+    before = slide_fingerprints(path)
+    with ZipFile(path) as archive:
+        parts = {entry.filename: archive.read(entry.filename) for entry in archive.infolist()}
+    section = (
+        b'<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}">'
+        b'<p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">'
+        b'<p14:section name="A" id="{X}"><p14:sldIdLst><p14:sldId id="999"/></p14:sldIdLst></p14:section>'
+        b"</p14:sectionLst></p:ext></p:extLst></p:presentation>"
+    )
+    parts["ppt/presentation.xml"] = parts["ppt/presentation.xml"].replace(b"</p:presentation>", section)
+    with ZipFile(path, "w") as archive:
+        for name, value in parts.items():
+            archive.writestr(name, value)
+    assert slide_fingerprints(path) == before
+
+
+def test_known_split_changes_reuse_every_other_slide_by_id(tmp_path):
+    """쪽 나누기처럼 바꾼 슬라이드를 알려 주면, 지문이 모두 달라져도 나머지는 다시 읽지 않는다."""
+    from slideguard.adapters.powerpoint.incremental import expect_changed_slides
+
+    path = deck_file(tmp_path / "deck.pptx", count=5)
+    session = Session()
+    reader = PowerPointDeckReader(session)
+    reader.read_incremental(path)
+    ids = [slide_id for slide_id, _digest in slide_fingerprints(path)]
+    # 모든 슬라이드에 영향을 주는 문서 설정 변화 + 2번 슬라이드 수정
+    deck = Presentation(path)
+    deck.slides[1].shapes[0].text = "Edited body"
+    deck.save(path)
+    with ZipFile(path) as archive:
+        parts = {entry.filename: archive.read(entry.filename) for entry in archive.infolist()}
+    parts["ppt/presProps.xml"] = parts["ppt/presProps.xml"].replace(
+        b"<p:presentationPr", b"<p:presentationPr "
+    )
+    theme = next(name for name in parts if name.startswith("ppt/theme/") and name.endswith(".xml"))
+    parts[theme] = parts[theme] + b" "
+    with ZipFile(path, "w") as archive:
+        for name, value in parts.items():
+            archive.writestr(name, value)
+    expect_changed_slides(path, {ids[1]})
+    events = []
+    result = reader.read_incremental(path, on_progress=events.append)
+    assert [p.stage for p in events if p.stage.startswith("read:")] == ["read:2"]
+    assert events[-1].reused == 4
+    assert [s.text for s in result.shapes][:2] == ["Body 0", "Edited body"]

@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
 
 from slideguard.adapters import startup
 from slideguard.adapters.powerpoint.live_edit import LiveEditor, LiveEditUnavailable
+from slideguard.adapters.powerpoint.manual_split import SlideSplitter
 from slideguard.adapters.watching.paths import accepts_path, presentation_paths
 from slideguard.application.ports import FileRemoved
 from slideguard.bootstrap import (
@@ -95,12 +96,14 @@ from slideguard.planning.element_groups import (
     grouped_findings,
     proposal_options,
 )
+from slideguard.planning.manual_split import ManualSplitUnavailable, build_plan
 from slideguard.ui.analysis_tasks import SplitProposalWorker, progress_text
 from slideguard.ui.element_groups import ElementGroupsDialog
 from slideguard.ui.finding_details import FindingDetailsDialog, TechnicalDetailsDialog, describe_finding
 from slideguard.ui.object_locks import ObjectLocksEditor
 from slideguard.ui.preview import render_slide_previews
 from slideguard.ui.slide_lens import InputActivity, SlideLens, SlideView, SlideViewProbe, build_marks
+from slideguard.ui.split_dialog import SlideSplitDialog
 from slideguard.ui.user_text import change_text, friendly_error, friendly_reason, readability_label
 
 # 설정 창 '색약 맞춤' 목록: (저장 값, 보이는 이름). 저장 값은 domain/policy.py COLOR_VISION_KINDS의 키
@@ -2381,6 +2384,7 @@ class OverlayController(QObject):
         slide_view_reader=None,
         live_editor=None,
         input_activity=None,
+        slide_splitter=None,
     ):
         super().__init__()
         self.overlay = OverlayWidget()
@@ -2400,6 +2404,11 @@ class OverlayController(QObject):
         self._lens_checked = 0.0
         self._lens_window: tuple[int, QRect] | None = None  # 마지막으로 위치를 물은 PowerPoint 창
         self._lens_force = True  # 입력이 없어도 다음 번에 한 번 묻기
+        self._lens_probed_report = None  # 마지막으로 PowerPoint에 물을 때의 검사 결과
+        self._lens_hidden_reason = ""  # 렌즈를 숨긴 이유 (로그로 남겨 원인 찾기)
+        # 쪽 나누기로 SlideGuard가 직접 저장한 판: PowerPoint가 '저장 안 됨'이라고 해도 렌즈를 보여 준다
+        self._split_pending: Path | None = None
+        self._split_trust_sha: str | None = None
         # 렌즈 배지의 체크박스: 열린 문서에 바로 적용 / 되돌리기
         self.live_editor = live_editor or LiveEditor()
         self._live_task: LiveEditTask | None = None
@@ -2407,6 +2416,10 @@ class OverlayController(QObject):
         self.lens.option_toggled.connect(self.toggle_live_edit)
         self.lens.group_requested.connect(self.show_element_groups)
         self._groups_dialog = None
+        # 정보 밀도 배지의 '쪽 나누기': 사용자가 고른 문단에서 슬라이드를 두 쪽으로 나눈다
+        self.slide_splitter = slide_splitter or SlideSplitter()
+        self.lens.split_requested.connect(self.show_slide_split)
+        self._split_dialog: SlideSplitDialog | None = None
         self._live_queue: list[tuple[tuple[str, ...], bool]] = []  # 적용 중에 들어온 체크 (차례로 처리)
         # PowerPoint에 COM으로 묻는 일은 사용자 입력 뒤에만 (가만히 있을 때 바쁜 커서가 계속 돌지 않게)
         self.activity = input_activity or InputActivity()
@@ -2825,7 +2838,17 @@ class OverlayController(QObject):
         if current is not None and _same_path(path, current):
             if report.policy_key is None or report.policy_key == build_analysis_policy(path).cache_key:
                 self._hydrate_element_groups(report)
+                if self._split_pending is not None and _same_path(self._split_pending, path):
+                    # 쪽 나누기 뒤 첫 검사 결과: 이 판은 SlideGuard가 저장한 것이므로 렌즈를 믿고 보여 준다
+                    self._split_pending = None
+                    self._split_trust_sha = report.deck.source_sha256
                 self.overlay.show_report(report, skip_reasons)
+                # 새 결과가 나왔으니 PowerPoint에 지금 슬라이드·저장 상태를 다시 묻는다.
+                # (예전 상태 '저장 안 됨'이 남아 있으면 렌즈가 계속 숨겨져 돌아오지 않았음)
+                self._lens_force = True
+                self._lens_checked = 0.0
+                if self._lens_target is not None:
+                    self._update_lens(self._lens_target)
 
     def _hydrate_element_groups(self, report):
         try:
@@ -3370,8 +3393,17 @@ class OverlayController(QObject):
         # 사용자가 직접 고치는 중(저장 안 함)이면 타자마다 묻지 않도록 입력이 멈출 때까지 기다린다.
         view = self._lens_view
         quick = view is None or view.saved or self._live_hash is not None
-        if not (self._lens_force or window != self._lens_window or self.activity.due("lens", quick=quick)):
+        # 검사 결과가 새로 나왔으면(쪽 나누기 뒤 재검사 등) 입력이 없어도 한 번 다시 묻는다.
+        # 예전 '저장 안 됨' 상태가 남아 있으면 렌즈가 계속 숨어서 돌아오지 않았다
+        fresh_report = self._lens_report() is not self._lens_probed_report
+        if not (
+            self._lens_force
+            or fresh_report
+            or window != self._lens_window
+            or self.activity.due("lens", quick=quick)
+        ):
             return
+        self._lens_probed_report = self._lens_report()
         self._lens_force = False
         self._lens_window = window
         self._lens_checked = monotonic()
@@ -3403,10 +3435,16 @@ class OverlayController(QObject):
             or target.screen_rect is None
             or not _same_path(view.path, Path(report.deck.source_path))
         ):
+            if report is None and self.overlay._report is not None:
+                self._log_lens_hidden("stale-report")
+            elif view is None and target is not None:
+                self._log_lens_hidden("no-view")
             self._hide_lens()
             return
-        if not view.saved and self._live_hash is None:
+        trusted = self._split_trust_sha is not None and report.deck.source_sha256 == self._split_trust_sha
+        if not view.saved and self._live_hash is None and not trusted:
             # 사용자가 직접 고치고 아직 저장하지 않음: 검사 결과 위치가 맞지 않을 수 있어 숨긴다
+            self._log_lens_hidden("unsaved")
             self._hide_lens()
             return
         client = _to_qt_rect(view.client_pixels, target.monitor_rect, target.screen_rect)
@@ -3429,12 +3467,19 @@ class OverlayController(QObject):
             marks,
             scene_key=(str(Path(report.deck.source_path).resolve()).casefold(), view.slide),
         )
+        self._lens_hidden_reason = ""
         if not self.lens.isVisible():
             self.lens.show()
         _raise_over_powerpoint(self.lens, target)  # PowerPoint 바로 위, SlideGuard 패널 아래
         for handle in self.lens.handles.values():
             if handle.isVisible():
                 _raise_over_powerpoint(handle, target)
+
+    def _log_lens_hidden(self, reason: str):
+        """렌즈를 숨긴 이유가 바뀔 때만 로그에 남긴다 (오버레이가 안 뜰 때 원인 확인용)."""
+        if reason != self._lens_hidden_reason:
+            self._lens_hidden_reason = reason
+            LOGGER.info("LENS_HIDDEN | reason=%s", reason)
 
     def _sync_lens_exclusions(self):
         toolbar = self.overlay
@@ -3533,10 +3578,82 @@ class OverlayController(QObject):
             ids, checked = self._live_queue.pop(0)
             self.toggle_live_edit(ids, checked)
 
+    # ---------------------------------------------------------- 쪽 나누기 (정보 밀도)
+
+    def show_slide_split(self, key: str):
+        """렌즈의 정보 밀도 배지에서 '쪽 나누기'를 눌렀을 때: 나눌 위치를 고르는 창을 연다."""
+        report = self._lens_report()
+        if report is None:
+            return
+        if self._live_task is not None or self.live_editor.applied_ids:
+            # 체크로 적용한 수정의 되돌리기 정보는 슬라이드 번호로 저장되어 있어, 쪽이 늘어나면 어긋난다
+            self.lens.set_note(
+                key, "체크로 적용한 수정을 먼저 PowerPoint에서 저장(재검사)하거나 해제한 뒤 나눠 주세요."
+            )
+            return
+        path = Path(report.deck.source_path)
+        slide = _slide_number(key)
+        try:
+            plan = build_plan(report.deck, slide, build_analysis_policy(path).density_limits)
+        except ManualSplitUnavailable as error:
+            self.lens.set_note(key, str(error))
+            return
+        self._close_split_dialog()
+
+        def split(index: int):
+            self.slide_splitter.split(str(path), plan.slide, plan.shape_id, plan.source_text, index)
+
+        dialog = SlideSplitDialog(plan, on_split=split, on_undo=self.slide_splitter.undo, parent=self.overlay)
+        dialog.split_finished.connect(lambda number: self._after_manual_split(path, number, "split"))
+        dialog.undo_finished.connect(lambda number: self._after_manual_split(path, number, "undo"))
+        dialog.finished.connect(lambda _result: self._split_dialog_closed(dialog))
+        self._split_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _after_manual_split(self, path: Path, slide: int, action: str):
+        """나누기·되돌리기가 끝난 뒤: 슬라이드 번호가 바뀌었으므로 이전 검사 결과를 '재검사 필요'로."""
+        LOGGER.info("MANUAL_SPLIT | file=%s | action=%s | slide=%d", path.name, action, slide)
+        self.live_editor.forget()
+        self._live_hash = None
+        self.lens.clear_notes()
+        message = (
+            "슬라이드를 두 쪽으로 나누고 저장했습니다. 나눈 결과로 다시 검사하는 중입니다."
+            if action == "split"
+            else "쪽 나누기를 되돌리고 저장했습니다. 다시 검사하는 중입니다."
+        )
+        self.overlay.mark_report_stale(message)
+        self._hide_lens()
+        self.slide_navigator(path, slide)  # 결과 슬라이드를 바로 보여 준다
+        # 나눈 뒤 바로 저장했으므로 곧 재검사가 돈다. 렌즈는 새 결과가 나오면 다시 나타난다
+        self._lens_view = None
+        self._lens_force = True
+        self._split_pending = path
+        self._split_trust_sha = None
+
+    def _split_dialog_closed(self, dialog):
+        """사용자가 쪽 나누기 창을 닫으면 되돌리기 기록(임시 사본)도 지운다."""
+        if self._split_dialog is dialog:
+            self._split_dialog = None
+            self.slide_splitter.forget()
+
+    def _close_split_dialog(self):
+        dialog = self._split_dialog
+        if dialog is not None and dialog.job is not None:
+            return  # PowerPoint 작업 중이면 끝날 때까지 기록(되돌리기용 사본)을 지우지 않는다
+        self._split_dialog = None
+        if dialog is not None:
+            dialog.close()
+        self.slide_splitter.forget()
+
     def stop(self):
         self._stopping = True
         if self._groups_dialog is not None:
             self._groups_dialog.close()
+        if self._split_dialog is not None and self._split_dialog.job is not None:
+            self._split_dialog.job.wait()
+        self._close_split_dialog()
         if self._split_worker is not None:
             self._split_worker.requestInterruption()
             self._split_worker.wait()

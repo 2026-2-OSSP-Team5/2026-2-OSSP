@@ -245,9 +245,11 @@ def build_marks(
                 p.property == "slide.split" and _slide_of(p.shape_key) == slide for p in report.proposals
             )
             unavailable_reason = (
-                "검증된 슬라이드 분할안이 있습니다. 상단 패널에서 미리보기를 확인하고 새 사본에 적용하세요."
+                "검증된 자동 분할안이 있습니다(상단 패널에서 새 사본으로 적용). "
+                "아래 ‘쪽 나누기’로 나눌 문단을 직접 고를 수도 있습니다."
                 if has_split
-                else "슬라이드 분할은 상단 패널에서 정보 밀도 항목을 선택한 뒤 ‘수정안 만들기’를 눌러 확인하세요."
+                else "아래 ‘쪽 나누기’로 나눌 문단을 골라 이 슬라이드를 두 쪽으로 나눌 수 있습니다. "
+                "제목·그림은 두 쪽에 그대로 남습니다."
             )
         active = [item for item in proposals.get(key, []) if item.id in applied or item.id in selected]
         texts = []
@@ -863,6 +865,7 @@ class SlideLens(QWidget):
 
     option_toggled = Signal(object, bool)
     group_requested = Signal(str)
+    split_requested = Signal(str)  # 정보 밀도 배지의 '쪽 나누기' (슬라이드 키 "3:density")
 
     def __init__(self, *, interactive: bool = True):
         super().__init__(
@@ -995,6 +998,7 @@ class SlideLens(QWidget):
                 handle.set_excluded_rects(self._excluded_rects)
                 handle.toggled.connect(self.option_toggled)
                 handle.group_requested.connect(self.group_requested)
+                handle.split_requested.connect(self.split_requested)
                 handle.focused.connect(self._set_focused)
                 handle.dragged.connect(self._move_badge)
                 self._handles[mark.key] = handle
@@ -1074,6 +1078,7 @@ class BadgeHandle(QWidget):
     focused = Signal(str, bool)
     dragged = Signal(str, object)
     group_requested = Signal(str)
+    split_requested = Signal(str)
 
     def __init__(self, owner: QWidget | None = None):
         super().__init__(
@@ -1225,6 +1230,11 @@ class BadgeHandle(QWidget):
             lines = max(1, _wrapped_lines(empty_text, small, inner))
             empty = QRectF(12, y, inner, lines * QFontMetricsF(small).lineSpacing())
             y = empty.bottom() + 4
+        # 정보 밀도 배지에만: 사용자가 나눌 위치를 골라 두 쪽으로 나누는 버튼
+        split_action = None
+        if self.mark is not None and is_density_key(self.mark.key):
+            split_action = QRectF(8, y + 6, width - 16, 30)
+            y = split_action.bottom()
         group_action = QRectF(8, y + 6, width - 16, 28)
         y = group_action.bottom() + 4
         note = None
@@ -1247,7 +1257,7 @@ class BadgeHandle(QWidget):
         )
         max_scroll = max(0.0, full_height - height)
         self._scroll = min(max_scroll, max(0.0, self._scroll))
-        for rect in [message, *rows, empty, group_action, note, hint]:
+        for rect in [message, *rows, empty, split_action, group_action, note, hint]:
             if rect is not None:
                 rect.translate(0, -self._scroll)
         return {
@@ -1260,6 +1270,7 @@ class BadgeHandle(QWidget):
             "variant_tabs": variant_tabs,
             "scope_tabs": scope_tabs,
             "group_action": group_action,
+            "split_action": split_action,
             "rows": rows,
             "empty": empty,
             "empty_text": empty_text,
@@ -1361,6 +1372,14 @@ class BadgeHandle(QWidget):
                         self._apply_geometry()
                         self.update()
                         return
+            split_action = layout["split_action"]
+            if (
+                split_action is not None
+                and layout["body_clip"].contains(event.position())
+                and split_action.contains(event.position())
+            ):
+                self.split_requested.emit(self.mark.key)
+                return
             if layout["body_clip"].contains(event.position()) and layout["group_action"].contains(
                 event.position()
             ):
@@ -1470,6 +1489,16 @@ class BadgeHandle(QWidget):
                 label,
             )
         small = layout["small"]
+        if layout["split_action"] is not None:
+            # 눈에 잘 띄는 버튼 모양 (파란 바탕 + 흰 글씨)
+            button = QPainterPath()
+            button.addRoundedRect(layout["split_action"], 6, 6)
+            painter.fillPath(button, QColor("#2B6CD4") if not self.busy else QColor("#3A3F4B"))
+            painter.setFont(font)
+            painter.setPen(TEXT_MAIN)
+            painter.drawText(
+                layout["split_action"], Qt.AlignmentFlag.AlignCenter, "쪽 나누기 · 나눌 위치 고르기"
+            )
         painter.setFont(small)
         painter.setPen(QColor("#83B7FF"))
         painter.drawText(
@@ -1686,6 +1715,11 @@ def last_input():
 
 
 # ------------------------------------------------------------------ 작은 도우미
+
+
+def is_density_key(key: str) -> bool:
+    """정보 밀도 배지의 키인지 (예: "3:density")."""
+    return key.endswith(":density")
 
 
 def _slide_of(shape_key: str) -> int:

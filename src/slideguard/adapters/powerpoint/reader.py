@@ -16,7 +16,7 @@ from slideguard.domain.models import DeckSnapshot
 from .autofit import refresh_shrunk_text
 from .copies import saved_pptx_copy
 from .image_text import read_image_text
-from .incremental import measurement_key, slide_fingerprints
+from .incremental import expected_changed_slides, measurement_key, slide_fingerprints
 from .render import render_evidence
 from .session import PowerPointReadSession, _plain_snapshot
 from .snapshot import extract_snapshot
@@ -128,10 +128,16 @@ class PowerPointDeckReader:
                     raise ReadInterrupted()
 
             checkpoint()
+            # SlideGuard가 직접 고친 슬라이드를 알려 둔 경우(쪽 나누기 등): 나머지는 ID로 다시 쓴다
+            known_changes = expected_changed_slides(saved.source_path, saved.source_sha256)
             for number in selected:
                 slide_id, digest = fingerprints[number - 1]
                 cache_key = (str(saved.source_path), slide_id, digest, key)
                 cached = self._slide_cache.get(cache_key) if digest else None
+                if cached is None and known_changes is not None and str(slide_id) not in known_changes:
+                    cached = self._latest_by_slide_id(str(saved.source_path), str(slide_id), key)
+                    if cached is not None and digest:
+                        self._remember(cache_key, cached)  # 새 지문으로도 기억 (다음 검사에서 바로 재사용)
                 if cached is None:
                     changed.append(number)
                 else:
@@ -227,19 +233,28 @@ class PowerPointDeckReader:
             checkpoint()
             progress("check", len(selected))
         LOGGER.info(
-            "INCREMENTAL_READ | file=%s | changed=%d reused=%d total=%d | duration=%.2fs",
+            "INCREMENTAL_READ | file=%s | changed=%d reused=%d total=%d | duration=%.2fs | known_changes=%s",
             Path(path).name,
             len(changed),
             reused,
             len(selected),
             perf_counter() - started,
+            "-" if known_changes is None else ",".join(sorted(known_changes)),
         )
         return snapshot
+
+    def _latest_by_slide_id(self, source, slide_id, key):
+        """같은 문서·같은 슬라이드 ID의 가장 최근 측정 (지문은 따지지 않음)."""
+        for (cached_source, cached_id, _digest, cached_key), snapshot in reversed(self._slide_cache.items()):
+            if cached_source == source and cached_id == slide_id and cached_key == key:
+                return snapshot
+        return None
 
     def _remember(self, key, snapshot):
         self._slide_cache[key] = snapshot
         self._slide_cache.move_to_end(key)
-        while len(self._slide_cache) > 128:
+        # 슬라이드 수가 많은 문서도 이전 측정을 모두 기억할 수 있게 넉넉히 (예전 128장은 큰 문서에서 모자랐음)
+        while len(self._slide_cache) > 2048:
             self._slide_cache.popitem(last=False)
 
     def read(self, path: Path) -> DeckSnapshot:
