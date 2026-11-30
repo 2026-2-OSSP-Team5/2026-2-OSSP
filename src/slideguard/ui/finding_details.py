@@ -54,6 +54,13 @@ def describe_finding(finding):
     rule, message = finding.rule_id, finding.message
     current, target = finding.measured, finding.expected
     unknown = finding.severity == "unknown"
+    if rule == "group.alignment":
+        return FindingExplanation(
+            "그룹 요소의 위치를 맞출 수 있습니다",
+            message,
+            (),
+            "최소 수정의 그룹 전체 탭에서 확인한 뒤 적용하세요.",
+        )
     hierarchy = rule.startswith("typography.hierarchy") or finding.id.endswith(":hierarchy")
     if unknown:
         if rule == "contrast":
@@ -162,6 +169,13 @@ def describe_finding(finding):
             else "슬라이드 전체의 글상자·표 셀에서 공백을 제외한 글자 수를 합산했습니다.",
             _pair(current, target, unit, f"현재 {noun}", f"권장 {noun}", " 이하"),
             "문단·목록 경계에서 여러 장으로 나눠 보세요. 분할 수정안을 사본에 적용한 뒤 PowerPoint에서 확인할 수 있습니다.",
+        )
+    if rule == "layout.line_length":
+        return FindingExplanation(
+            "한 줄이 깁니다",
+            "실제로 표시된 줄을 전각 1자·반각 0.5자로 환산한 길이입니다.",
+            _pair(current, target, "자 분량", "현재 한 줄 길이(전각 환산)", "참고 길이", " 이하"),
+            "줄을 어디서 끊을지는 직접 판단해 주세요. 자동 수정안은 만들지 않습니다.",
         )
     if rule.startswith("readability."):
         subtype = rule.split(".")[1]

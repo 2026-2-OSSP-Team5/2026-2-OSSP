@@ -1,11 +1,15 @@
 """Sample the rendered neighborhood of text as review evidence."""
 
+import logging
 from dataclasses import replace
 from itertools import product
 
 from slideguard.domain.models import Measurement
 
 from .pixel_bounds import export_slide, measure_table_cells
+from .properties import is_skippable_content_error, where
+
+LOGGER = logging.getLogger("slideguard.reader")
 
 
 def _with_cell_box(shape, text_box):
@@ -61,6 +65,36 @@ def _sample(shape, image, sx, sy):
     )
 
 
+def _render_slide(presentation, number, shapes, snapshot, target, height, stats) -> dict:
+    """슬라이드 하나를 그려 그 슬라이드 개체들의 픽셀 근거를 모은다 → {개체 키: 바뀐 개체}."""
+    slide = presentation.Slides.Item(number)
+
+    def render(probe):
+        stats["exports"] += 1
+        return export_slide(probe, target, 1280, height)
+
+    stats["slides"] += 1
+    image = render(slide)
+    if image is None:
+        return {}
+    sx, sy = image.width / snapshot.width_pt, image.height / snapshot.height_pt
+    cell_boxes = {}
+    tables: dict[tuple, list] = {}
+    for shape in shapes:
+        if shape.locator.kind == "table_cell" and shape.box is not None and shape.text.strip():
+            tables.setdefault(shape.locator.shape_path, []).append(shape)
+    for cells in tables.values():  # 표마다 한 번 복제 (칸마다 복제하지 않음)
+        stats["cells"] += len(cells)
+        cell_boxes.update(measure_table_cells(cells, slide, render, sx, sy))
+    updated = {}
+    for shape in shapes:
+        measured = shape
+        if shape.key in cell_boxes:
+            measured = _with_cell_box(shape, cell_boxes[shape.key])
+        updated[shape.key] = _sample(measured, image, sx, sy)
+    return updated
+
+
 def render_evidence(presentation, snapshot, target, stats: dict | None = None):
     """슬라이드마다 PNG를 한 번 그려 글자 주변 배경 픽셀을 모으고, 표 칸 글자 위치를 픽셀로 잰다.
 
@@ -85,28 +119,12 @@ def render_evidence(presentation, snapshot, target, stats: dict | None = None):
     for number, shapes in by_slide.items():
         if not any(_needs_pixels(shape) for shape in shapes):
             continue  # 배경색을 다 알고 표 칸도 없으면 그릴 필요가 없음
-        slide = presentation.Slides.Item(number)
-
-        def render(probe):
-            stats["exports"] += 1
-            return export_slide(probe, target, 1280, height)
-
-        stats["slides"] += 1
-        image = render(slide)
-        if image is None:
-            continue
-        sx, sy = image.width / snapshot.width_pt, image.height / snapshot.height_pt
-        cell_boxes = {}
-        tables: dict[tuple, list] = {}
-        for shape in shapes:
-            if shape.locator.kind == "table_cell" and shape.box is not None and shape.text.strip():
-                tables.setdefault(shape.locator.shape_path, []).append(shape)
-        for cells in tables.values():  # 표마다 한 번 복제 (칸마다 복제하지 않음)
-            stats["cells"] += len(cells)
-            cell_boxes.update(measure_table_cells(cells, slide, render, sx, sy))
-        for shape in shapes:
-            measured = shape
-            if shape.key in cell_boxes:
-                measured = _with_cell_box(shape, cell_boxes[shape.key])
-            updated[shape.key] = _sample(measured, image, sx, sy)
+        try:
+            updated.update(_render_slide(presentation, number, shapes, snapshot, target, height, stats))
+        except Exception as error:
+            if not is_skippable_content_error(error):
+                raise
+            # 한 슬라이드를 그리지 못하면(내보내기 실패·표 복제 실패 등) 그 슬라이드의 픽셀 근거만 빠진다.
+            # 그 슬라이드의 명암비는 배경색을 아는 경우만 판정되고 나머지는 '판정 불가'로 남는다
+            LOGGER.warning("RENDER_SLIDE_SKIPPED | slide=%d | reason=%s | at=%s", number, error, where(error))
     return replace(snapshot, shapes=tuple(updated.get(shape.key, shape) for shape in snapshot.shapes))

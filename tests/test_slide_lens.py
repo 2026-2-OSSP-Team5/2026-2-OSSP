@@ -1,6 +1,7 @@
 """슬라이드 렌즈(검사 결과를 슬라이드 위에 겹쳐 그리는 오버레이) 테스트. PowerPoint 없이 확인한다."""
 
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -85,6 +86,7 @@ def test_marks_offer_proposals_as_options_and_show_applied_ones(tmp_path):
     assert option.proposal_ids == ("font.size@1:2",) and option.checked
     assert option.label == "글자 크기 11pt → 14pt"
     assert marks["1:2"].kind == "change" and marks["1:2"].applied
+    assert "왜 바꾸나요? 글자 크기 11pt → 14pt" in marks["1:2"].message
     assert "크기 기준" in marks["1:2"].message
     assert "글자를 키우고" in marks["1:2"].message
     assert not marks["1:3"].options[0].checked and marks["1:3"].kind == "warning"
@@ -498,7 +500,7 @@ def test_badges_identify_candidates_before_hovering(application, tmp_path):
     from slideguard.ui.slide_lens import _label
 
     marks = {m.key: m for m in build_marks(_report(tmp_path / "d.pptx"), 1)}
-    assert "수정안 1개" in _label(marks["1:2"])
+    assert "최소 1 / 권장 0" in _label(marks["1:2"])
     assert "수정안" not in _label(marks["1:4"])
 
 
@@ -618,7 +620,7 @@ def test_density_has_a_separate_slide_wide_badge(tmp_path):
     assert marks["1:9"].title == "여백" and marks["1:9"].more == 0
     assert marks["1:density"].title == "정보 밀도" and marks["1:density"].more == 0
     assert "전체" in marks["1:density"].value and "합산" in marks["1:density"].message
-    assert "수정안 만들기" in marks["1:density"].unavailable_reason
+    assert "쪽 나누기" in marks["1:density"].unavailable_reason
 
 
 def test_slide_wide_density_does_not_hide_the_box_own_problem():
@@ -645,7 +647,7 @@ def test_density_badge_shows_latest_split_failure_and_existing_split_route():
     report.proposal_notes.clear()
     report.proposals.append(ChangeProposal("slide.split@2:7", finding.id, "2:7", "slide.split", 1, 3, 0.5))
     [mark] = build_marks(report, 2)
-    assert "검증된 슬라이드 분할안" in mark.unavailable_reason and mark.options == ()
+    assert "검증된 자동 분할안" in mark.unavailable_reason and mark.options == ()
 
 
 def _pointer(widget, kind, local, global_point, buttons):
@@ -838,3 +840,157 @@ def test_unknown_cell_findings_join_the_table_badge():
     )
     report = AnalysisReport(DeckSnapshot("t.pptx", "0" * 64, 7, 960, 540), cells, ())
     assert sorted(mark.key for mark in build_marks(report, 7)) == ["7:5", "7:5:table_cell:1,2"]
+
+
+def test_new_rules_have_short_badge_text():
+    from slideguard.ui.slide_lens import metric_text, rule_title
+
+    cases = [
+        ("color_vision.contrast", 2.35, 3.0, ("2.4:1", "최소 3:1"), "색약 명암비"),
+        ("color_vision.color_only", 7.3, 15.0, ("구분 어려움", ""), "색만으로 강조"),
+        ("consistency.title_position", "100,72", "43,29", ("위치 다름", ""), "제목 위치"),
+        ("consistency.title_size", 24.0, 32.0, ("24pt", "다른 쪽 32pt"), "제목 크기"),
+        ("image_text.size", 11.2, 14.0, ("약 11.2pt", "최소 14pt"), "그림 속 글자"),
+    ]
+    for rule, measured, expected, text, title in cases:
+        finding = Finding(f"{rule}:1:2", rule, "1:2", "review", "", measured, expected, "")
+        assert metric_text(finding) == text and rule_title(finding) == title
+
+
+def test_panel_batch_checkbox_checks_every_same_place_fix(controller, application):
+    """상단 패널: '같은 자리 일괄 적용' 체크 하나로 여러 슬라이드 후보를 함께 체크하고, 개별 체크도 그대로."""
+    from slideguard.domain.models import Shape, TextRun
+
+    page = [
+        Shape(
+            n,
+            9,
+            "쪽 번호",
+            Box(880, 500, 60, 24),
+            text=str(n),
+            runs=(TextRun(str(n), 10.0),),
+            supported=True,
+            placeholder_type=13,
+        )
+        for n in (1, 2)
+    ]
+    findings = tuple(
+        _finding(f"typography:{n}:9:1", "typography", f"{n}:9", "warning", 10.0, 14.0) for n in (1, 2)
+    )
+    proposals = tuple(
+        ChangeProposal(f"font.size@{n}:9", f"typography:{n}:9:1", f"{n}:9", "font.size", 10.0, 14.0, 0.1)
+        for n in (1, 2)
+    )
+    path = controller.overlay._report.deck.source_path
+    report = AnalysisReport(DeckSnapshot(path, "abc", 2, 960, 540, shapes=tuple(page)), findings, proposals)
+    calls = []
+    controller.toggle_live_edit = lambda ids, checked: calls.append((tuple(ids), checked))
+    controller.overlay.show_report(report)
+    panel = controller.overlay
+    [(batch, members)] = panel.batch_items
+    assert members == ("font.size@1:9", "font.size@2:9") and "쪽 번호 · 그룹 2쪽" in batch.text()
+    assert all(item.isHidden() for item in panel.proposal_items.values())
+    batch.setCheckState(Qt.CheckState.Checked)
+    assert set(panel.selected_proposal_ids()) == {"font.size@1:9", "font.size@2:9"}
+    assert calls[-1] == (members, True)
+    panel.proposal_items["font.size@2:9"].setSelected(False)  # 하나만 해제
+    assert batch.checkState() == Qt.CheckState.Unchecked
+    assert panel.selected_proposal_ids() == ("font.size@1:9",)
+    assert calls[-1] == (("font.size@2:9",), False)
+    batch.setCheckState(Qt.CheckState.Checked)
+    batch.setCheckState(Qt.CheckState.Unchecked)
+    assert panel.selected_proposal_ids() == ()
+    assert calls[-1] == (members, False)
+
+
+def test_change_badge_explains_why_the_colour_changes():
+    """글자색 수정을 고르면 배지 설명에 '명암비 전 → 후 (기준)'이 붙는다."""
+    from slideguard.domain.models import AnalysisReport, Box, ChangeProposal, DeckSnapshot, Finding, Shape
+    from slideguard.ui.slide_lens import build_marks, change_reason
+
+    shape = Shape(1, 5, "쪽 번호", Box(800, 480, 100, 40), text="12/23", background=(0x80, 0x90, 0x80))
+    deck = DeckSnapshot("d.pptx", "0" * 64, 1, 960, 540, shapes=(shape,))
+    finding = Finding(
+        id="contrast:1:5",
+        rule_id="contrast",
+        shape_key="1:5",
+        severity="warning",
+        message="글자와 배경의 명암비가 낮습니다",
+        measured=1.4,
+        expected=4.5,
+        evidence="글자 #A0A8B0 / 배경 #809080",
+        box=shape.box,
+    )
+    proposal = ChangeProposal("prop@1:5", "contrast:1:5", "1:5", "font.color", "A0A8B0", "000000", 0.5)
+    report = AnalysisReport(deck, [finding], [proposal])
+    reason = change_reason(report, proposal)
+    assert "명암비" in reason and "→" in reason and "기준 4.5:1" in reason
+    [mark] = build_marks(report, 1, selected_ids={"prop@1:5"})
+    assert "왜 바꾸나요?" in mark.message
+
+
+def test_controller_opens_split_dialog_and_marks_report_stale_after_split(
+    controller, application, monkeypatch
+):
+    from slideguard.domain.policy import DensityThreshold
+    from slideguard.planning.manual_split import Paragraph, SplitPlan, SplitPoint
+
+    paragraphs = (Paragraph(0, "가", 1, 1), Paragraph(1, "나", 1, 1))
+    plan = SplitPlan(
+        1,
+        3,
+        "본문",
+        "가\r나",
+        paragraphs,
+        (SplitPoint(1, 1, 1, 1, 1, True, True),),
+        DensityThreshold(100, 6),
+        0,
+        0,
+    )
+    monkeypatch.setattr(overlay, "build_plan", lambda *_a: plan)
+    calls = []
+
+    class FakeSplitter:
+        def split(self, *args):
+            calls.append(args)
+
+        def undo(self):
+            pass
+
+        def forget(self):
+            calls.append("forget")
+
+    controller.slide_splitter = FakeSplitter()
+    navigated = []
+    controller.slide_navigator = lambda path, slide: navigated.append(slide) or True
+    assert _poll_until_lens(controller, application, 1)
+    controller.lens.split_requested.emit("1:density")
+    dialog = controller._split_dialog
+    assert dialog is not None and dialog.selected_index() == 1
+    dialog._on_action()
+    assert _wait_for(lambda: dialog.job is None and dialog.state == "split", application)
+    assert calls[-1][1:] == (1, 3, "가\r나", 1)
+    assert navigated == [2] and controller.overlay._report_stale
+    assert "나누고 저장했습니다" in controller.overlay.proposal_text.text()
+
+
+def test_lens_returns_after_split_recheck_without_user_input(controller, application, monkeypatch):
+    """나눈 뒤 '저장 안 됨' 화면 상태가 남아 있어도, 새 검사 결과가 나오면 입력 없이 렌즈가 다시 뜬다."""
+    import hashlib
+
+    assert _poll_until_lens(controller, application, 1)
+    controller.activity.due = lambda *_a, **_k: False  # 사용자가 마우스·키보드를 건드리지 않음
+    # 나눈 직후: PowerPoint가 아직 저장 안 됨 상태로 보이고 결과는 재검사 필요
+    controller.views["saved"] = False
+    controller._lens_force = True
+    assert _wait_for(lambda: (controller.poll_powerpoint(), not controller.lens.isVisible())[1], application)
+    controller._after_manual_split(controller.active_path, 2, "split")
+    assert not controller.lens.isVisible()
+    # 자동 저장 → 재검사 완료 (그 사이 사용자 입력 없음).
+    # PowerPoint가 저장 뒤에도 '저장 안 됨'으로 알려 주는 경우까지 견딘다
+    path = controller.active_path
+    report = _report(path)
+    report.deck = replace(report.deck, source_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    monkeypatch.setattr(controller, "_hydrate_element_groups", lambda _report: None)
+    controller._on_completed(report)
+    assert _poll_until_lens(controller, application, 1)
