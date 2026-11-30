@@ -45,6 +45,7 @@ from slideguard.planning.color import (
     cud_color,
     cud_distinct_colors,
     harmony_score,
+    hex_to_rgb,
     nearest_passing_color,
     relative_luminance,
     vision_ratio,
@@ -698,6 +699,41 @@ class RuleBasedPlanner:
         large = self._is_large_text(shape, fg, standards)
         target = standards.contrast_large.value if large else standards.contrast_normal.value
         target = contrast_goal(target, standards, large=large)
+
+        # 후보 1: 글자색만 바꾸기 (글자 둘레 픽셀을 알면 그 픽셀 모두에 대해 기준을 넘는 가장 가까운 색)
+        #   배경판은 '권장 수정'에서만 허용되므로, 이 후보가 없으면 최소 수정 탭에 명암비 후보가 하나도 없었다.
+        text_color = self._text_color_over_samples(info, shape, fg, target, category)
+        scrim = self._scrim_option(info, shape, fg, target, category)
+        candidates = [option for option in (text_color, scrim) if option is not None]
+        if not candidates:
+            return [], "어떤 글자색·배경판으로도 기준을 넘길 수 없음 (글자색 확인 필요)"
+        return candidates, ""
+
+    def _text_color_over_samples(self, info, shape, fg, target, category):
+        samples = [color for color in info.values.get("background_samples") or () if color]
+        if not samples:
+            return None
+        from slideguard.checks.contrast import sample_contrast  # 검사(B)와 같은 '가장 불리한 픽셀' 계산
+
+        pixels = [hex_to_rgb(color) for color in samples]
+
+        def worst_ratio(color, _background=None):
+            return sample_contrast(hex_to_rgb(color), pixels)[0]
+
+        new_color = nearest_passing_color(fg, None, target, worst_ratio)
+        if new_color is None:
+            passing = [color for color in ("000000", "FFFFFF") if worst_ratio(color) >= target]
+            if not passing:
+                return None
+            new_color = min(passing, key=lambda color: color_distance(fg, color))
+        ratio = worst_ratio(new_color)
+        note = f"글자색 #{fg} → #{new_color} (글자 둘레 배경 중 가장 불리한 곳 명암비 {ratio:.2f}:1, 기준 {target}:1)"
+        cost = color_distance(fg, new_color)
+        return self._proposal(
+            info, shape, Property.FONT_COLOR, fg, new_color, cost, category, note, contrast=ratio
+        )
+
+    def _scrim_option(self, info, shape, fg, target, category):
         # TODO(C, FixTargets.unify_scrims): 같은 슬라이드의 배경판을 한 가지 색·투명도로 맞추기
         #       → planning/extras.py unify_slide_scrims() (NN/g: 가장 나쁜 경우를 기준으로 일관되게)
 
@@ -712,7 +748,7 @@ class RuleBasedPlanner:
                         best = (scrim, alpha, worst)
                     break
         if best is None:
-            return [], "어떤 배경판으로도 기준을 넘길 수 없음 (글자색 확인 필요)"
+            return None
 
         scrim, alpha, worst = best
         name = "검정" if scrim == "000000" else "흰색"
@@ -721,7 +757,7 @@ class RuleBasedPlanner:
             f"글상자에 {name} 배경판 (불투명도 {alpha:.0%}) → 사진 색과 관계없이 "
             f"명암비 {worst:.2f}:1 이상 (기준 {target}:1)"
         )
-        return [self._proposal(info, shape, Property.SHAPE_FILL, None, after, alpha, category, note)], ""
+        return self._proposal(info, shape, Property.SHAPE_FILL, None, after, alpha, category, note)
 
     def _is_large_text(self, shape, fg, standards) -> bool:
         runs = [r for r in shape.runs if r.color == fg] or list(shape.runs)

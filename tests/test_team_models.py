@@ -292,7 +292,12 @@ def photo_text_shape(samples=()):
 
 def test_unknown_background_text_is_marked_for_a_scrim():
     info = TeamBindings().read_finding(finding("contrast", "1:4", "unknown"), deck_of(photo_text_shape()))
-    assert info.values == {"foreground": "FFFFFF", "background_kind": "image", "text_colors": ("FFFFFF",)}
+    assert info.values == {
+        "foreground": "FFFFFF",
+        "background_kind": "image",
+        "text_colors": ("FFFFFF",),
+        "background_samples": (),
+    }
 
 
 def test_scrim_keeps_every_text_color_readable():
@@ -315,7 +320,7 @@ def test_scrim_keeps_every_text_color_readable():
     assert [p.after["color"] for p in result.proposals if p.prop == Property.SHAPE_FILL] == ["FFFFFF"]
 
 
-def test_b_sample_review_gets_scrim_only_at_strong():
+def test_b_sample_review_gets_text_color_then_scrim_at_strong():
     # 사진처럼 밝은 곳(200)과 어두운 곳(90)이 섞인 배경
     samples = tuple((float(i), 0.0, *([200] * 3 if i % 2 else [90] * 3)) for i in range(8))
     deck = deck_of(photo_text_shape(samples))
@@ -326,7 +331,8 @@ def test_b_sample_review_gets_scrim_only_at_strong():
 
     assert [p.prop for p in strong.proposals] == [Property.SHAPE_FILL]
     assert strong.proposals[0].after["color"] == "000000"
-    assert standard.proposals == []
+    # 표준(배경판 불가)에서도 글자 둘레 픽셀 모두에서 기준을 넘는 글자색 후보를 만든다
+    assert [p.prop for p in standard.proposals] == [Property.FONT_COLOR]
 
 
 def test_small_table_cells_become_one_table_font_proposal():
