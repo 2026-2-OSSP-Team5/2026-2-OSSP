@@ -204,6 +204,7 @@ class TeamBindings:
         "ratio": "ratio",
         "required_ratio": "required_ratio",
         "background_kind": "background_kind",  # "solid" / "image" / "unknown"
+        "background_samples": "background_samples",  # 글자 둘레 배경 픽셀 "RRGGBB" 목록
         # 글자 크기
         "size_pt": "size_pt",
         "required_pt": "required_pt",
@@ -466,6 +467,7 @@ class TeamBindings:
             if len(sample) == 5
         ]
         samples = [color for color in samples if color is not None]
+        raw_samples = tuple(samples)  # 글자 둘레 픽셀 그대로 (글자색 후보를 찾을 때 B와 같은 계산에 씀)
         if samples and ratio is not None:
             from slideguard.checks.contrast import best_sample_contrast, sample_contrast  # B와 같은 계산
 
@@ -491,6 +493,7 @@ class TeamBindings:
             "foreground": foreground,
             "background_kind": "image",
             "text_colors": tuple(dict.fromkeys(runs)),
+            "background_samples": raw_samples,
         }
 
     # ------------------------------------------------------------------
