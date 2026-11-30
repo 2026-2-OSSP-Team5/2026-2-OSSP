@@ -353,3 +353,53 @@ def test_image_text_runs_once_per_file_not_once_per_slide(tmp_path, monkeypatch)
     assert calls == [[1, 2, 3, 4, 5]]
     assert [s.slide_number for s in result.shapes] == [1, 2, 3, 4, 5]
     assert all(dict(s.properties).get("image_text") == "[]" for s in result.shapes)
+
+
+def _rename_slide_parts(path, mapping):
+    """PowerPoint가 저장할 때처럼 슬라이드 파일 이름만 바꾼다 (내용·순서는 그대로)."""
+    import re
+
+    with ZipFile(path) as archive:
+        parts = {entry.filename: archive.read(entry.filename) for entry in archive.infolist()}
+
+    def rename(name):
+        match = re.fullmatch(r"ppt/slides/(_rels/)?slide(\d+)\.xml(\.rels)?", name)
+        if match and int(match[2]) in mapping:
+            return f"ppt/slides/{match[1] or ''}slide{mapping[int(match[2])]}.xml{match[3] or ''}"
+        return name
+
+    def fix(value):
+        # 다른 파일 안의 'slideN.xml' 참조도 같이 바꾼다 (임시 표시를 거쳐 서로 바꾸기)
+        for old, new in mapping.items():
+            value = value.replace(f"slide{old}.xml".encode(), f"@@{new}@@".encode())
+        for new in mapping.values():
+            value = value.replace(f"@@{new}@@".encode(), f"slide{new}.xml".encode())
+        return value
+
+    renamed = {rename(name): fix(value) for name, value in parts.items()}
+    with ZipFile(path, "w") as archive:
+        for name, value in renamed.items():
+            archive.writestr(name, value)
+
+
+def test_renamed_slide_parts_keep_their_fingerprints(tmp_path):
+    """쪽 나누기·슬라이드 끼우기 뒤 PowerPoint가 파일 이름을 다시 매겨도 그 슬라이드는 다시 읽지 않는다."""
+    path = deck_file(tmp_path / "deck.pptx")
+    before = dict(slide_fingerprints(path))
+    _rename_slide_parts(path, {1: 3, 3: 1})
+    after = dict(slide_fingerprints(path))
+    assert after == before
+
+
+def test_inserted_slide_only_changes_its_own_fingerprint(tmp_path):
+    first = deck_file(tmp_path / "a.pptx")
+    before = [digest for _id, digest in slide_fingerprints(first)]
+    deck = Presentation()
+    for text in ["Body 0", "Body 1", "새로 나눈 쪽", "Body 2"]:
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        slide.shapes.add_textbox(0, 0, 2000000, 1000000).text = text
+    second = tmp_path / "b.pptx"
+    deck.save(second)
+    after = [digest for _id, digest in slide_fingerprints(second)]
+    assert after[0] == before[0] and after[1] == before[1] and after[3] == before[2]
+    assert after[2] not in before
