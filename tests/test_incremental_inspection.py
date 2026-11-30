@@ -403,3 +403,22 @@ def test_inserted_slide_only_changes_its_own_fingerprint(tmp_path):
     after = [digest for _id, digest in slide_fingerprints(second)]
     assert after[0] == before[0] and after[1] == before[1] and after[3] == before[2]
     assert after[2] not in before
+
+
+def test_section_list_change_does_not_invalidate_slides(tmp_path):
+    """구역(섹션)에 슬라이드 번호가 적혀 있어도, 그 목록만 바뀐 것은 다시 검사할 이유가 아니다."""
+    path = deck_file(tmp_path / "deck.pptx")
+    before = slide_fingerprints(path)
+    with ZipFile(path) as archive:
+        parts = {entry.filename: archive.read(entry.filename) for entry in archive.infolist()}
+    section = (
+        b'<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}">'
+        b'<p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">'
+        b'<p14:section name="A" id="{X}"><p14:sldIdLst><p14:sldId id="999"/></p14:sldIdLst></p14:section>'
+        b"</p14:sectionLst></p:ext></p:extLst></p:presentation>"
+    )
+    parts["ppt/presentation.xml"] = parts["ppt/presentation.xml"].replace(b"</p:presentation>", section)
+    with ZipFile(path, "w") as archive:
+        for name, value in parts.items():
+            archive.writestr(name, value)
+    assert slide_fingerprints(path) == before

@@ -59,6 +59,7 @@ def slide_fingerprints(path):
         ids = list(slide_list) if slide_list is not None else []
         if slide_list is not None:
             root.remove(slide_list)
+        _drop_slide_lists(root)
         global_settings = ET.tostring(root)
         relationships = ET.fromstring(archive.read("ppt/_rels/presentation.xml.rels"))
         targets = {
@@ -134,3 +135,21 @@ def slide_fingerprints(path):
             # 빈 지문 = 확인할 수 없는 외부 자료가 있으니 항상 다시 측정
             result.append((entry.get("id"), "" if external or shared_external else digest))
         return tuple(result)
+
+
+def _drop_slide_lists(root):
+    """문서 설정에서 '슬라이드 목록'만 뺀다 (구역(섹션)·재구성한 쇼에 적힌 슬라이드 번호 목록).
+
+    슬라이드를 하나 끼우면 이 목록이 바뀌는데, 그 때문에 모든 슬라이드를 다시 검사할 필요는 없다.
+    """
+    for parent in list(root.iter()):
+        for child in list(parent):
+            tag = child.tag.rsplit("}", 1)[-1]
+            if tag == "custShowLst":
+                parent.remove(child)
+            elif tag == "ext" and any(item.tag.endswith("}sectionLst") for item in child):
+                parent.remove(child)
+    for parent in list(root.iter()):
+        for child in list(parent):
+            if child.tag.endswith("}extLst") and len(child) == 0:
+                parent.remove(child)  # 구역만 있던 확장 목록은 통째로 비었으므로 뺀다
