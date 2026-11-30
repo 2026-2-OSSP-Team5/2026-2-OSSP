@@ -4,6 +4,7 @@ import hashlib
 import os
 import posixpath
 import sys
+import threading
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
@@ -153,3 +154,37 @@ def _drop_slide_lists(root):
         for child in list(parent):
             if child.tag.endswith("}extLst") and len(child) == 0:
                 parent.remove(child)  # 구역만 있던 확장 목록은 통째로 비었으므로 뺀다
+
+
+# ---------------------------------------------------------------- 우리가 직접 바꾼 슬라이드 알림
+# 쪽 나누기처럼 SlideGuard가 문서를 고치고 저장할 때는 '어느 슬라이드를 바꿨는지' 정확히 안다.
+# 그 정보를 읽기 단계에 알려 주면, 지문 비교가 어떤 이유로 어긋나더라도
+# 나머지 슬라이드는 슬라이드 ID로 이전 측정을 그대로 다시 쓴다 (바꾼 슬라이드만 다시 읽음).
+
+_EXPECTED: dict[str, tuple[frozenset[str], str | None]] = {}
+_EXPECTED_LOCK = threading.Lock()
+
+
+def _path_key(path) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def expect_changed_slides(path, changed_ids, sha256: str | None = None) -> None:
+    """path 문서에서 changed_ids 슬라이드만 바뀌었다고 알린다.
+
+    sha256: 저장한 뒤 파일 지문. None이면 '다음에 저장되는 판'에 적용한다 (저장 전에 미리 알릴 때).
+    """
+    with _EXPECTED_LOCK:
+        _EXPECTED[_path_key(path)] = (frozenset(str(item) for item in changed_ids), sha256)
+
+
+def expected_changed_slides(path, sha256: str) -> frozenset[str] | None:
+    """이 판(sha256)에 대해 알려 둔 '바뀐 슬라이드 ID' 목록. 없으면 None."""
+    with _EXPECTED_LOCK:
+        item = _EXPECTED.get(_path_key(path))
+    if item is None:
+        return None
+    changed, expected_sha = item
+    if expected_sha is not None and expected_sha != sha256:
+        return None
+    return changed

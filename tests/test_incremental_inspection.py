@@ -422,3 +422,34 @@ def test_section_list_change_does_not_invalidate_slides(tmp_path):
         for name, value in parts.items():
             archive.writestr(name, value)
     assert slide_fingerprints(path) == before
+
+
+def test_known_split_changes_reuse_every_other_slide_by_id(tmp_path):
+    """쪽 나누기처럼 바꾼 슬라이드를 알려 주면, 지문이 모두 달라져도 나머지는 다시 읽지 않는다."""
+    from slideguard.adapters.powerpoint.incremental import expect_changed_slides
+
+    path = deck_file(tmp_path / "deck.pptx", count=5)
+    session = Session()
+    reader = PowerPointDeckReader(session)
+    reader.read_incremental(path)
+    ids = [slide_id for slide_id, _digest in slide_fingerprints(path)]
+    # 모든 슬라이드에 영향을 주는 문서 설정 변화 + 2번 슬라이드 수정
+    deck = Presentation(path)
+    deck.slides[1].shapes[0].text = "Edited body"
+    deck.save(path)
+    with ZipFile(path) as archive:
+        parts = {entry.filename: archive.read(entry.filename) for entry in archive.infolist()}
+    parts["ppt/presProps.xml"] = parts["ppt/presProps.xml"].replace(
+        b"<p:presentationPr", b"<p:presentationPr "
+    )
+    theme = next(name for name in parts if name.startswith("ppt/theme/") and name.endswith(".xml"))
+    parts[theme] = parts[theme] + b" "
+    with ZipFile(path, "w") as archive:
+        for name, value in parts.items():
+            archive.writestr(name, value)
+    expect_changed_slides(path, {ids[1]})
+    events = []
+    result = reader.read_incremental(path, on_progress=events.append)
+    assert [p.stage for p in events if p.stage.startswith("read:")] == ["read:2"]
+    assert events[-1].reused == 4
+    assert [s.text for s in result.shapes][:2] == ["Body 0", "Edited body"]

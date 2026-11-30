@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from slideguard.planning.manual_split import SplitPlan, SplitPoint, preview
 
 CUT_MARK = "✂ 여기부터 새 슬라이드 ▶ "
+BUILD_TAG = "쪽 나누기 v5"  # 테스트할 때 새 버전이 실행 중인지 확인하는 표시 (창 제목에 보임)
 
 
 class _Job(QThread):
@@ -85,7 +86,7 @@ class SlideSplitDialog(QDialog):
         self.job: _Job | None = None
         self.state = "choose"  # choose(고르는 중) → split(나눈 뒤) → undone(되돌린 뒤)
 
-        self.setWindowTitle(f"쪽 나누기 · 슬라이드 {plan.slide}")
+        self.setWindowTitle(f"쪽 나누기 · 슬라이드 {plan.slide}  ({BUILD_TAG})")
         self.setMinimumWidth(640)
 
         layout = QVBoxLayout(self)

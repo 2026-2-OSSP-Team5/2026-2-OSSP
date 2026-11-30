@@ -989,8 +989,8 @@ def test_lens_returns_after_split_recheck_without_user_input(controller, applica
     assert _wait_for(lambda: (controller.poll_powerpoint(), not controller.lens.isVisible())[1], application)
     controller._after_manual_split(controller.active_path, 2, "split")
     assert not controller.lens.isVisible()
-    # 자동 저장 → 재검사 완료 (그 사이 사용자 입력 없음)
-    controller.views["saved"] = True
+    # 자동 저장 → 재검사 완료 (그 사이 사용자 입력 없음).
+    # PowerPoint가 저장 뒤에도 '저장 안 됨'으로 알려 주는 경우까지 견딘다
     path = controller.active_path
     report = _report(path)
     report.deck = replace(report.deck, source_sha256=hashlib.sha256(path.read_bytes()).hexdigest())

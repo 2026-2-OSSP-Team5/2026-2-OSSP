@@ -2406,6 +2406,9 @@ class OverlayController(QObject):
         self._lens_force = True  # 입력이 없어도 다음 번에 한 번 묻기
         self._lens_probed_report = None  # 마지막으로 PowerPoint에 물을 때의 검사 결과
         self._lens_hidden_reason = ""  # 렌즈를 숨긴 이유 (로그로 남겨 원인 찾기)
+        # 쪽 나누기로 SlideGuard가 직접 저장한 판: PowerPoint가 '저장 안 됨'이라고 해도 렌즈를 보여 준다
+        self._split_pending: Path | None = None
+        self._split_trust_sha: str | None = None
         # 렌즈 배지의 체크박스: 열린 문서에 바로 적용 / 되돌리기
         self.live_editor = live_editor or LiveEditor()
         self._live_task: LiveEditTask | None = None
@@ -2835,6 +2838,10 @@ class OverlayController(QObject):
         if current is not None and _same_path(path, current):
             if report.policy_key is None or report.policy_key == build_analysis_policy(path).cache_key:
                 self._hydrate_element_groups(report)
+                if self._split_pending is not None and _same_path(self._split_pending, path):
+                    # 쪽 나누기 뒤 첫 검사 결과: 이 판은 SlideGuard가 저장한 것이므로 렌즈를 믿고 보여 준다
+                    self._split_pending = None
+                    self._split_trust_sha = report.deck.source_sha256
                 self.overlay.show_report(report, skip_reasons)
                 # 새 결과가 나왔으니 PowerPoint에 지금 슬라이드·저장 상태를 다시 묻는다.
                 # (예전 상태 '저장 안 됨'이 남아 있으면 렌즈가 계속 숨겨져 돌아오지 않았음)
@@ -3434,7 +3441,8 @@ class OverlayController(QObject):
                 self._log_lens_hidden("no-view")
             self._hide_lens()
             return
-        if not view.saved and self._live_hash is None:
+        trusted = self._split_trust_sha is not None and report.deck.source_sha256 == self._split_trust_sha
+        if not view.saved and self._live_hash is None and not trusted:
             # 사용자가 직접 고치고 아직 저장하지 않음: 검사 결과 위치가 맞지 않을 수 있어 숨긴다
             self._log_lens_hidden("unsaved")
             self._hide_lens()
@@ -3621,6 +3629,8 @@ class OverlayController(QObject):
         # 나눈 뒤 바로 저장했으므로 곧 재검사가 돈다. 렌즈는 새 결과가 나오면 다시 나타난다
         self._lens_view = None
         self._lens_force = True
+        self._split_pending = path
+        self._split_trust_sha = None
 
     def _split_dialog_closed(self, dialog):
         """사용자가 쪽 나누기 창을 닫으면 되돌리기 기록(임시 사본)도 지운다."""

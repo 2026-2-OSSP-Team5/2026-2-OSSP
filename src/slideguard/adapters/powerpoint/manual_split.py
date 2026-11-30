@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import tempfile
@@ -29,6 +30,7 @@ from dataclasses import dataclass
 
 from slideguard.planning.manual_split import ManualSplitUnavailable, canonical, split_offsets
 
+from .incremental import expect_changed_slides
 from .live_edit import LiveEditUnavailable, OpenDocumentSession
 
 MSO_TRUE = -1
@@ -199,6 +201,21 @@ def undo_split(presentation, record: SplitRecord) -> None:
     first.Delete()
 
 
+def _save_with_hint(document, path: str, changed_ids) -> None:
+    """저장하면서 '바뀐 슬라이드는 이것뿐'이라고 검사 쪽에 알린다 → 나머지 슬라이드는 다시 읽지 않는다.
+
+    저장하자마자 자동 검사가 시작될 수 있어서, 저장 '전에' 먼저 알리고 저장 뒤 파일 지문으로 확정한다.
+    """
+    expect_changed_slides(path, changed_ids)
+    document.save()
+    try:
+        with open(path, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        expect_changed_slides(path, changed_ids, digest)
+    except OSError:
+        pass  # 지문을 못 읽어도 '다음 판' 알림은 그대로 남는다
+
+
 class SlideSplitter:
     """수동 쪽 나누기 실행기. 마지막으로 나눈 기록 하나만 기억해서 되돌리기를 제공한다."""
 
@@ -217,7 +234,7 @@ class SlideSplitter:
                 record = split_slide(document._pres, slide, shape_id, source_text, index, backup)
                 # 바로 저장 → 재검사가 돌아서 렌즈(배지)가 나눈 결과로 다시 나타난다.
                 # 되돌리기용 사본은 따로 있으므로 '나누기 되돌리기'는 저장 뒤에도 된다.
-                document.save()
+                _save_with_hint(document, path, {record.first_id, record.second_id})
         except LiveEditUnavailable as error:
             self.forget()
             raise ManualSplitUnavailable(str(error)) from error
@@ -243,7 +260,8 @@ class SlideSplitter:
         try:
             with self.session_factory(record.path) as document:
                 undo_split(document._pres, record)
-                document.save()  # 되돌린 상태로 저장 → 다시 검사
+                # 되돌린 상태로 저장 → 다시 검사 (되살린 슬라이드는 새 ID라서 그것만 다시 읽음)
+                _save_with_hint(document, record.path, {record.first_id, record.second_id})
         except LiveEditUnavailable as error:
             raise ManualSplitUnavailable(str(error)) from error
         self.forget()
