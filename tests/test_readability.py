@@ -53,6 +53,48 @@ def test_missing_metadata_never_implies_bad_spacing_or_alignment():
     assert _evaluate(shape) == []
 
 
+def test_word_tail_flags_only_automatic_break_inside_a_word():
+    def findings(source, first, last):
+        return _evaluate(
+            _shape(
+                text=source,
+                runs=(TextRun(source, 18),),
+                spans=(
+                    TextSpan("line", 1, first, Box(50, 100, 70, 20)),
+                    TextSpan("line", 2, last, Box(50, 122, 20, 20)),
+                    TextSpan("paragraph", 1, source, Box(50, 100, 70, 42)),
+                ),
+            )
+        )
+
+    actual = findings("구현 방법", "구현 방", "법")
+    assert [f.rule_id for f in actual] == ["readability.word_wrap.1"]
+    assert actual[0].box.y == 122 and actual[0].measured == "법"
+    assert findings("구현 방법", "구현 ", "방법") == []
+    assert findings("구현 방\v법", "구현 방\v", "법") == []
+    assert findings("발표 제목", "발표 ", "제목") == []
+
+
+def test_same_frame_collision_uses_small_vertical_advance_and_common_width():
+    def collisions(y, x=50):
+        return [
+            f
+            for f in _evaluate(
+                _shape(
+                    spans=(
+                        TextSpan("line", 1, "첫째 줄입니다", Box(50, 100, 180, 24), (("Size", 24),)),
+                        TextSpan("line", 2, "둘째 줄입니다", Box(x, y, 180, 24), (("Size", 24),)),
+                    )
+                )
+            )
+            if "line_collision" in f.rule_id
+        ]
+
+    assert len(collisions(108)) == 1
+    assert collisions(128) == []
+    assert collisions(108, 350) == []
+
+
 def test_fixed_point_spacing_is_normalized_by_actual_font_size():
     paragraph = TextSpan(
         "paragraph",

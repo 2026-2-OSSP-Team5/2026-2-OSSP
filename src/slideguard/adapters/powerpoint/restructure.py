@@ -10,11 +10,14 @@ import math
 import shutil
 from collections import Counter, OrderedDict
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import RLock
 
+from slideguard.application.ports import ReadInterrupted
 from slideguard.checks.layout import LayoutRule
+from slideguard.checks.readability import broken_word_tail
 from slideguard.domain.models import ChangeProposal
 from slideguard.planning.splitting import (
     VERSION,
@@ -112,6 +115,16 @@ def _same_text(actual, expected):
     return actual == expected or expected.endswith("\r") and actual == expected[:-1]
 
 
+def _native_orphan(item):
+    native = item.TextFrame.TextRange
+    lines = int(native.Lines().Count)
+    if lines < 2:
+        return False
+    last = str(native.Lines(lines, 1).Text).rstrip("\r\n\v")
+    source = _text(item)
+    return bool(broken_word_tail(source, source.rfind(last), last.strip()))
+
+
 def _prepare_fonts(path, payloads, deck):
     """Write effective body style into a private copy before Office measures it.
 
@@ -170,6 +183,9 @@ def _prepare_fonts(path, payloads, deck):
                     if paragraph_properties is None:
                         paragraph_properties = etree.Element(drawing + "pPr")
                         paragraph.insert(0, paragraph_properties)
+                    # Keep Korean/East Asian words intact when larger text wraps.
+                    paragraph_properties.set("eaLnBrk", "0")
+                    paragraph_properties.set("latinLnBrk", "0")
                     line_spacing = paragraph_properties.find("a:lnSpc", namespaces)
                     if line_spacing is not None:
                         paragraph_properties.remove(line_spacing)
@@ -180,6 +196,9 @@ def _prepare_fonts(path, payloads, deck):
                     paragraph_properties.insert(0, line_spacing)
                     default = paragraph.find("a:pPr/a:defRPr", namespaces)
                     inherited = float(default.get("sz", 0)) / 100 if default is not None else 0
+                    if default is None:
+                        default = etree.SubElement(paragraph_properties, drawing + "defRPr")
+                    default.set("sz", str(round(max(goal, inherited) * 100)))
                     for child in paragraph:
                         if child.tag == drawing + "br":
                             offset += 1
@@ -284,6 +303,17 @@ def _clone_unit(slide, sources, unit, draft, height):
     atomic = first["whole"] or bool(unit["object_ids"])
     if not atomic:
         item.Width = draft["width"]
+    if draft.get("layout_mode") != "preserve" and _text(item) and _native_orphan(item):
+        # Narrowing stays inside the original text area, including a caption
+        # whose picture is an indivisible companion. Measure the whole unit again.
+        base_width = float(item.Width)
+        for step in (0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2):
+            width = base_width - draft["font_pt"] * step
+            if width <= draft["font_pt"] * 3:
+                break
+            item.Width = width
+            if not _native_orphan(item):
+                break
         item.Left = draft["left"]
         item.Top = 0
     else:
@@ -357,6 +387,120 @@ def _measure(presentation, draft):
         slide.Delete()
 
 
+def _merged_unit(payload, begin, end):
+    fragments = [f for unit in payload["units"][begin:end] for f in unit["fragments"]]
+    first = dict(fragments[0])
+    first.update(end=fragments[-1]["end"], text="".join(f["text"] for f in fragments))
+    return {"fragments": [first], "object_ids": []}
+
+
+def _measure_preserved(presentation, payload, *, should_cancel=lambda: False):
+    """Measure whole candidate pages in the original body frame, not sentence sums."""
+    slide = presentation.Slides.Item(payload["slide"]).Duplicate().Item(1)
+    try:
+        sources = _objects(slide)
+        payload["context_signatures"] = {str(i): _content(sources[i]) for i in payload["repeated_ids"]}
+        payload["context_geometry"] = {
+            str(i): [float(getattr(sources[i], p)) for p in ("Left", "Top", "Width", "Height")]
+            for i in payload["repeated_ids"]
+        }
+        cache = {}
+        capacity = payload["body_bottom"] - payload["body_top"]
+        count = len(payload["units"])
+
+        def measure(begin, end):
+            if should_cancel():
+                raise ReadInterrupted()
+            key = (begin, end)
+            if key not in cache:
+                unit = _merged_unit(payload, begin, end)
+                text = unit["fragments"][0]["text"]
+                chars = len("".join(text.split()))
+                if chars > payload["char_limit"]:
+                    cache[key] = None
+                else:
+                    pieces, bounds = _clone_unit(
+                        slide, sources, unit, payload, float(presentation.PageSetup.SlideHeight)
+                    )
+                    try:
+                        native = pieces[0][1].TextFrame.TextRange
+                        lines = int(native.Lines().Count)
+                        orphan = _native_orphan(pieces[0][1])
+                        cache[key] = (round(bounds[3], 2), lines, chars, bool(orphan))
+                    finally:
+                        for _, piece, _, _ in pieces:
+                            piece.Delete()
+            return cache[key]
+
+        def fits(begin, end):
+            result = measure(begin, end)
+            return result is not None and result[0] <= capacity + 0.1 and result[1] <= payload["line_limit"]
+
+        @lru_cache(None)
+        def solve(start):
+            if start == count:
+                return 0, 0.0, ()
+            best = None
+            for end in range(start + 1, count + 1):
+                if not fits(start, end):
+                    break
+                measured = measure(start, end)
+                if measured[3]:
+                    continue
+                rest = solve(end)
+                if rest is None or rest[0] >= 20:
+                    continue
+                candidate = (rest[0] + 1, round(rest[1] + (capacity - measured[0]) ** 2, 4), (end, *rest[2]))
+                if best is None or candidate < best:
+                    best = candidate
+            return best
+
+        solution = solve(0)
+        if solution is None:
+            raise SplitUnavailable(
+                "인용·예시 묶음을 지키면서 원래 본문 영역과 분량 기준에 맞추고 단어 끝의 외톨이 줄까지 피할 수 있는 분할 경계를 찾지 못했습니다. 글상자 폭·높이를 조금 늘린 뒤 다시 시도해 주세요."
+            )
+        cuts = list(solution[2])
+        payload["page_measurements"] = []
+        begin = 0
+        for end in cuts:
+            height, lines, chars, _orphan = measure(begin, end)
+            payload["page_measurements"].append({"height": height, "lines": lines, "chars": chars})
+            begin = end
+        return cuts
+    finally:
+        slide.Delete()
+
+
+def _apply_preserved_plan(presentation, payload):
+    source = presentation.Slides.Item(payload["slide"])
+    ranges, begin = [], 0
+    for end in payload["cuts"]:
+        ranges.append((begin, end))
+        begin = end
+    for index in reversed(range(len(ranges))):
+        page = source if index == 0 else source.Duplicate().Item(1)
+        begin, end = ranges[index]
+        unit = _merged_unit(payload, begin, end)
+        fragment = unit["fragments"][0]
+        body = _objects(page)[fragment["shape_id"]]
+        _cut(body, fragment["start"], fragment["end"], fragment["text"])
+        _restore_paragraphs(body, unit["fragments"])
+        _format(body, payload["font_pt"], payload["line_spacing"], float(presentation.PageSetup.SlideHeight))
+        body.Left, body.Top = payload["left"], payload["body_top"]
+        body.Width = payload["width"]
+        body.Height = payload["body_bottom"] - payload["body_top"]
+        body.Tags.Add(TAG_SOURCE, str(fragment["shape_id"]))
+        body.Tags.Add(TAG_UNIT, str(begin))
+        if index:
+            notes = page.NotesPage.Shapes
+            for i in range(1, notes.Count + 1):
+                item = notes.Item(i)
+                if int(item.Type) == 14 and item.PlaceholderFormat.Type == 2 and item.HasTextFrame == -1:
+                    item.TextFrame.TextRange.Text = ""
+        _verify_page(page, payload, begin, end)
+
+
 def _apply_plan(presentation, payload):
     verify_manifest(payload)
     source = presentation.Slides.Item(payload["slide"])
@@ -364,6 +508,9 @@ def _apply_plan(presentation, payload):
     for shape_id, value in payload["source_text"]:
         if shape_id not in sources or _text(sources[shape_id]) != value:
             raise SplitUnavailable("원본 본문이 계획을 만들 때와 달라졌습니다.")
+    if payload.get("layout_mode") == "preserve":
+        _apply_preserved_plan(presentation, payload)
+        return
     pages = []
     start = 0
     try:
@@ -423,6 +570,29 @@ def _apply_plan(presentation, payload):
 
 
 def _verify_page(page, payload, begin, end):
+    if payload.get("layout_mode") == "preserve":
+        objects = _objects(page)
+        fragment = _merged_unit(payload, begin, end)["fragments"][0]
+        body = objects.get(fragment["shape_id"])
+        if body is None or not _same_text(_text(body), fragment["text"]):
+            raise SplitUnavailable("분할한 본문의 누락·중복 또는 순서 변경이 발견되었습니다.")
+        if set(objects) != {fragment["shape_id"], *payload["repeated_ids"]}:
+            raise SplitUnavailable("원래 슬라이드의 객체 구성이 달라졌습니다.")
+        _verify_paragraphs(body, [fragment])
+        for shape_id in payload["repeated_ids"]:
+            item = objects[shape_id]
+            if _content(item) != payload["context_signatures"][str(shape_id)]:
+                raise SplitUnavailable("복제 과정에서 제목·그림·표의 내용이 달라졌습니다.")
+            if any(
+                abs(float(getattr(item, name)) - value) > 0.1
+                for name, value in zip(
+                    ("Left", "Top", "Width", "Height"),
+                    payload["context_geometry"][str(shape_id)],
+                    strict=True,
+                )
+            ):
+                raise SplitUnavailable("복제 과정에서 기존 객체의 배치가 달라졌습니다.")
+        return
     seen = Counter()
     expected = {}
     for index in range(begin, end):
@@ -531,6 +701,15 @@ def _validate_rendered(path, payload, policy):
         if f.rule_id in ("layout.overflow", "layout.overlap", "layout.margin")
         and not (f.rule_id == "layout.margin" and f.severity == "review" and f.shape_key in repeated_keys)
     ]
+    from slideguard.checks.readability import ReadabilityRule
+
+    body_keys = {f"{number}:{shape_id}" for number, ids in body_ids.items() for shape_id in ids}
+    failures.extend(
+        f
+        for f in ReadabilityRule().evaluate(snapshot, scoped)
+        if f.rule_id.startswith(("readability.line_collision", "readability.word_wrap."))
+        and f.shape_key in body_keys
+    )
     if failures:
         raise SplitUnavailable(
             "생성 후 배치 검사에서 제외됨: " + "; ".join(dict.fromkeys(f.message for f in failures))
@@ -562,8 +741,6 @@ def prepare_split_proposals(report, policy, *, slide_numbers=None, should_cancel
         if scope is not None and number not in scope:
             continue
         if should_cancel():
-            from slideguard.application.ports import ReadInterrupted
-
             raise ReadInterrupted()
         try:
             draft = build_draft(report.deck, report.findings, policy, number)
@@ -582,9 +759,12 @@ def prepare_split_proposals(report, policy, *, slide_numbers=None, should_cancel
                             "애니메이션의 객체 연결을 유지하기 어려워 이 슬라이드는 분할하지 않았습니다."
                         )
                     slide = None
-                    heights, measured = _measure(document._pres, payload)
-                    payload["measured"] = measured
-                    cuts = partition(heights, draft.body_bottom - draft.body_top, draft.gap)
+                    if draft.layout_mode == "preserve":
+                        cuts = _measure_preserved(document._pres, payload, should_cancel=should_cancel)
+                    else:
+                        heights, measured = _measure(document._pres, payload)
+                        payload["measured"] = measured
+                        cuts = partition(heights, draft.body_bottom - draft.body_top, draft.gap)
                     if len(cuts) < 2:
                         raise SplitUnavailable(
                             "권장 글자 크기로 한 장에 배치할 수 있어 분할안을 만들지 않았습니다."
@@ -609,6 +789,18 @@ def prepare_split_proposals(report, policy, *, slide_numbers=None, should_cancel
                 f"본문 {draft.font_pt:g}pt, 줄 간격 {draft.line_spacing:g}배, 여백 {draft.margin_ratio:.0%}. "
                 "소제목·하위 항목과 관련 그림은 함께 유지하며 내용 보존·렌더링·배치 검사를 통과했습니다."
             )
+            if draft.layout_mode == "preserve":
+                amounts = " · ".join(
+                    f"{i + 1}쪽 본문 {m['chars']}자·{m['lines']}줄"
+                    for i, m in enumerate(payload["page_measurements"])
+                )
+                explanation = (
+                    f"기존 슬라이드를 복제해 본문을 {len(cuts)}장으로 나눕니다. "
+                    "제목·배경·그림·표와 상자 위치를 각 쪽에 그대로 유지합니다. "
+                    f"완결된 문장 경계를 사용하고 접속어로 이어지는 설명·인용·예시는 같은 묶음으로 둡니다. {amounts}. "
+                    f"본문은 {draft.font_pt:g}pt 이상, 줄 간격 {draft.line_spacing:g}배로 배치했습니다. "
+                    "원문 누락·중복·순서와 렌더링 후 넘침·겹침을 확인했습니다. 의미 흐름은 앞뒤 내용을 함께 보고 확인해 주세요."
+                )
             report.proposals.append(
                 ChangeProposal(
                     f"slide.split@{number}:{draft.anchor_id}",
@@ -622,6 +814,8 @@ def prepare_split_proposals(report, policy, *, slide_numbers=None, should_cancel
                     explanation,
                 )
             )
+        except ReadInterrupted:
+            raise
         except Exception as error:
             reason = (
                 str(error)

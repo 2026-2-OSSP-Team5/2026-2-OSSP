@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from slideguard.checks.layout import (
@@ -25,7 +26,8 @@ from slideguard.checks.layout import (
     _visible,
 )
 from slideguard.domain.models import DeckSnapshot, Shape
-from slideguard.domain.policy import DensityThreshold
+from slideguard.domain.policy import TITLE_PLACEHOLDERS, DensityThreshold
+from slideguard.planning.text_segments import sentence_groups
 
 PREVIEW_LENGTH = 40  # 목록에 보여 줄 문단 앞부분 글자 수
 
@@ -42,6 +44,9 @@ class Paragraph:
     text: str  # 문단 글자 (문단 끝 줄바꿈 제외)
     lines: int  # 화면에서 차지하는 줄 수 (빈 문단은 0)
     chars: int  # 공백을 뺀 글자 수
+    start: int = 0
+    end: int = 0
+    reason: str = "문단 경계에서 나눕니다."
 
 
 @dataclass(frozen=True)
@@ -70,6 +75,7 @@ class SplitPlan:
     limits: DensityThreshold
     other_lines: int  # 이 상자를 뺀 나머지 글(제목 등) 줄 수
     other_chars: int
+    mode: str = "paragraph"
 
 
 def canonical(text: str) -> str:
@@ -121,18 +127,41 @@ def _rendered_lines_per_paragraph(shape: Shape, paragraphs: list[str]) -> list[i
 
 def read_paragraphs(shape: Shape) -> list[Paragraph]:
     """상자 글을 문단으로 나누고 문단별 줄 수·글자 수를 센다."""
-    texts = canonical(_text_of(shape)).split("\r")
+    source = canonical(_text_of(shape))
+    texts = source.split("\r")
     rendered = _rendered_lines_per_paragraph(shape, texts)
     result = []
+    offset = 0
     for index, text in enumerate(texts):
         source_lines = 1 if _visible(text) else 0
         lines = source_lines
         if rendered is not None and _visible(text):
             lines = max(source_lines, rendered[index])
-        result.append(Paragraph(index, text, lines, _chars(text)))
+        result.append(Paragraph(index, text, lines, _chars(text), offset, offset + len(text)))
+        offset += len(text) + 1
     # 마지막 문단 뒤 빈 줄(상자 끝 줄바꿈)은 버린다
     while len(result) > 1 and not result[-1].text:
         result.pop()
+    if (
+        len(result) == 1
+        and not re.search(r"[=∑∫√]", source)
+        and not any(dict(p.properties).get("bullet") for p in shape.spans if p.kind == "paragraph")
+    ):
+        segments = sentence_groups(source)
+        if len(segments) >= 2:
+            total_lines = _line_count(shape)[0]
+            result = [
+                Paragraph(
+                    i,
+                    s.text,
+                    max(1, round(total_lines * len(s.text) / max(1, len(source)))),
+                    _chars(s.text),
+                    s.start,
+                    s.end,
+                    s.reason,
+                )
+                for i, s in enumerate(segments)
+            ]
     return result
 
 
@@ -154,7 +183,9 @@ def choose_body(deck: DeckSnapshot, slide: int) -> Shape:
     candidates = [
         shape
         for shape in _density_shapes(deck, slide)
-        if _is_top_level(shape) and shape.effective_visible is not False
+        if _is_top_level(shape)
+        and shape.effective_visible is not False
+        and shape.placeholder_type not in TITLE_PLACEHOLDERS
     ]
     candidates.sort(key=lambda shape: _chars(_text_of(shape)), reverse=True)
     for shape in candidates:
@@ -162,7 +193,7 @@ def choose_body(deck: DeckSnapshot, slide: int) -> Shape:
         if len(visible) >= 2:
             return shape
     raise ManualSplitUnavailable(
-        "문단이 둘 이상인 본문 상자를 찾지 못했습니다. 한 문단짜리 글이나 표·그룹 안의 글은 나눌 수 없습니다."
+        "안전하게 나눌 문단·문장 경계가 없습니다. 인용·관련 설명은 묶어서 유지하며 표·수식·그룹 안의 글은 쪼개지 않습니다."
     )
 
 
@@ -236,6 +267,7 @@ def build_plan(deck: DeckSnapshot, slide: int, limits: DensityThreshold) -> Spli
         limits,
         other_lines,
         other_chars,
+        "sentence" if len(canonical(_text_of(body)).rstrip("\r").split("\r")) == 1 else "paragraph",
     )
 
 
@@ -248,6 +280,10 @@ def preview(text: str, length: int = PREVIEW_LENGTH) -> str:
 def split_offsets(source_text: str, index: int) -> int:
     """index번 문단이 시작하는 글자 위치 (원문 기준, \\r 구분)."""
     parts = canonical(source_text).split("\r")
+    if len(canonical(source_text).rstrip("\r").split("\r")) == 1:
+        segments = sentence_groups(canonical(source_text))
+        if 0 < index < len(segments):
+            return segments[index].start
     if not 0 < index < len(parts):
         raise ManualSplitUnavailable("나눌 위치가 본문 범위를 벗어났습니다.")
     return sum(len(part) + 1 for part in parts[:index])

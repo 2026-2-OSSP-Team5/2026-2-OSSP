@@ -81,6 +81,7 @@ def test_locate_button_uses_safe_cell_coordinates_after_loading_old_history(tmp_
         path_provider=lambda: path,
         collection_builder=lambda *_args, **_kwargs: _Collection(),
         outline_locator=locate,
+        object_revealer=lambda *_args: None,
     )
     try:
         controller.poll_powerpoint()

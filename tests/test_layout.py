@@ -203,6 +203,22 @@ def test_shape_in_front_of_text_is_reported():
     assert findings[0].shape_key == "1:2"
 
 
+@pytest.mark.parametrize("kind", (1, 5, 17))
+def test_empty_invisible_frame_cannot_hide_text(kind):
+    label = make_shape(x=100, y=100, w=200, h=50, shape_id=9, z_order=8)
+    frame = replace(
+        make_shape(x=110, y=110, w=24, h=24, text="", shape_id=10, z_order=9),
+        shape_type=kind,
+        properties=(("no_fill", True), ("no_line", True)),
+    )
+    assert only(run_rule(label, frame), "layout.overlap") == []
+    # A visible line, unknown line visibility, or text is still checked.
+    assert only(run_rule(label, replace(frame, properties=(("no_fill", True),))), "layout.overlap")
+    assert only(run_rule(label, replace(frame, text="다른 글")), "layout.overlap")
+    # The empty-frame exception never applies to pictures.
+    assert only(run_rule(label, replace(frame, shape_type=13)), "layout.overlap")
+
+
 def test_unknown_z_order_is_unknown_not_review():
     """앞뒤를 모르면 배경인지 가림인지 판정할 수 없으므로 판정 불가로 남긴다."""
     panel = make_shape(x=80, y=80, w=300, h=150, text="", shape_id=1)
@@ -606,6 +622,15 @@ def test_header_and_page_number_repeated_on_every_slide_do_not_count_as_content(
         )
     deck = DeckSnapshot("d.pptx", "0" * 64, 2, 960, 540, shapes=tuple(shapes))
     assert [f for f in LayoutRule().evaluate(deck, AnalysisPolicy()) if f.rule_id == "layout.density"] == []
+
+
+def test_long_single_paragraph_in_same_position_is_not_mistaken_for_header():
+    bodies = tuple(
+        replace(make_shape(text="한 문단에 있는 긴 본문 내용입니다. " * 20), slide_number=n) for n in (1, 2)
+    )
+    deck = DeckSnapshot("long.pptx", "0" * 64, 2, 960, 540, bodies)
+    found = [f for f in LayoutRule().evaluate(deck, AnalysisPolicy()) if f.rule_id == "layout.density"]
+    assert {f.shape_key.split(":")[0] for f in found} == {"1", "2"}
 
 
 def test_outline_only_card_in_front_of_text_does_not_hide_it():

@@ -27,7 +27,7 @@ def _report(source):
     source.write_bytes(b"original presentation bytes")
     report = _proposal_report(source, hashlib.sha256(source.read_bytes()).hexdigest())
     payload = {
-        "version": 1,
+        "version": restructure.VERSION,
         "source_hash": report.deck.source_sha256,
         "policy_key": AnalysisPolicy().cache_key,
         "environment": {"version": "test"},

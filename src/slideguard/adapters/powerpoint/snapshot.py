@@ -252,6 +252,9 @@ def _read_parent(item, number, slide, count, address, path, ancestor_verified, a
         if _fill_hidden(item):
             # 채우기 없음(테두리만 있는 카드 등): 앞에 있어도 안쪽 글자를 가리지 않음 (겹침 검사에서 씀)
             parent = replace(parent, properties=(*parent.properties, ("no_fill", True)))
+        line = optional(lambda: item.Line, "Object line", [])
+        if optional(lambda: line.Visible, "Line visibility", []) == 0:
+            parent = replace(parent, properties=(*parent.properties, ("no_line", True)))
     if not ancestor_verified:
         parent = replace(
             parent,

@@ -36,6 +36,39 @@ def application():
 DEFAULT_BOX = Box(100, 100, 200, 50)
 
 
+def test_long_badge_explanation_is_fully_measured_and_scrollable(application):
+    from PySide6.QtGui import QFontMetricsF
+
+    from slideguard.ui.slide_lens import LensMark
+
+    text = "\n".join(f"{n}번째 문단: 설명이 길어도 모든 줄을 읽을 수 있어야 합니다." for n in range(80))
+    handle = BadgeHandle()
+    try:
+        handle.set_mark(
+            LensMark("1:density", DEFAULT_BOX, "review", "정보 밀도", "211자", message=text),
+            QRect(100, 100, 320, 26),
+        )
+        handle.expand()
+        handle.show()
+        application.processEvents()
+        layout = handle._layout()
+        assert layout["message"].height() >= 79 * QFontMetricsF(layout["font"]).lineSpacing()
+        assert layout["max_scroll"] > 0
+        assert handle.scroll_bar.isVisible()
+        handle.wheelEvent(
+            SimpleNamespace(
+                pixelDelta=lambda: QPoint(0, -80), angleDelta=lambda: QPoint(), accept=lambda: None
+            )
+        )
+        assert handle._scroll > 0 and handle.scroll_bar.value() > 0
+        handle.scroll_bar.setValue(handle.scroll_bar.maximum())
+        assert handle._layout()["hint"].bottom() <= handle._layout()["body_clip"].bottom()
+        handle.collapse()
+        assert handle.scroll_bar.isHidden()
+    finally:
+        handle.close()
+
+
 def _finding(fid, rule, key, severity, measured, expected, box=DEFAULT_BOX):
     return Finding(fid, rule, key, severity, "메시지", measured, expected, "근거", box)
 

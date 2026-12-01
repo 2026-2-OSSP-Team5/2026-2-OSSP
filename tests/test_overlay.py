@@ -287,7 +287,7 @@ def test_compact_overlay_keeps_populated_actions_visible_and_proposals_scrollabl
 
             assert widget.geometry().height() < 300
             for control in (
-                widget.detail_evidence,
+                widget.detail_scroll,
                 widget.locate_button,
                 widget.lock_button,
                 widget.apply_all_button,
@@ -298,6 +298,21 @@ def test_compact_overlay_keeps_populated_actions_visible_and_proposals_scrollabl
                 assert control.isVisible()
                 assert widget.expanded_page.rect().contains(bounds)
 
+        # Guidance now includes the actual changes; long text belongs inside
+        # the scroll viewport, while action buttons remain outside and visible.
+        widget.findings_table.setCurrentCell(0, 0)
+        application.processEvents()
+        application.processEvents()
+        scroll = widget.detail_scroll.verticalScrollBar()
+        assert scroll.maximum() > 0
+        scroll.setValue(scroll.maximum())
+        application.processEvents()
+        assert (
+            widget.detail_evidence.mapTo(
+                widget.detail_scroll.viewport(), QPoint(0, widget.detail_evidence.height())
+            ).y()
+            <= widget.detail_scroll.viewport().height()
+        )
         proposals = widget.proposals_list
         assert proposals.verticalScrollBar().maximum() > 0
         last_item = proposals.item(proposals.count() - 1)

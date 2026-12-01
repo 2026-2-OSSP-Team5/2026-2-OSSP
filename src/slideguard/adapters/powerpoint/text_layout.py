@@ -63,10 +63,18 @@ def text_spans(item, shape, *, measure_bounds: bool = True):
                 )
                 box = Box(*values) if all(type(value) in (float, int) for value in values) else None
             if isinstance(text, str):
+                line_details = range_properties(entry)
+                size = (
+                    optional(lambda entry=entry: entry.Font.Size, "Line font size", [])
+                    if kind == "line"
+                    else None
+                )
+                if type(size) in (int, float) and size > 0:
+                    line_details["Size"] = size
                 details = (
                     paragraph_properties(entry)
                     if kind == "paragraph"
-                    else tuple(sorted(range_properties(entry).items()))
+                    else tuple(sorted(line_details.items()))
                 )
                 spans.append(TextSpan(kind, index, text, box, details))
     return tuple(spans)

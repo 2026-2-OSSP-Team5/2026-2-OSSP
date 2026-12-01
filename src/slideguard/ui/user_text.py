@@ -4,6 +4,8 @@ import colorsys
 import re
 
 READABILITY_LABELS = {
+    "word_wrap": "단어 줄바꿈",
+    "line_collision": "줄 겹침",
     "spacing": "줄 간격",
     "alignment": "본문 정렬",
     "line_length": "한 줄 길이",
@@ -69,6 +71,8 @@ def color_name(value):
 def change_text(proposal):
     prop, before, after = proposal.property, proposal.before, proposal.after
     if prop == "slide.split":
+        if proposal.payload and proposal.payload.get("layout_mode") == "preserve":
+            return f"기존 디자인을 유지하며 본문을 {int(after)}장으로 나누기 · 원문·순서 보존"
         return f"본문을 {int(after)}장으로 나누기 · 원문·순서 보존"
     if prop == "shape.position" and isinstance(before, (list, tuple)) and isinstance(after, (list, tuple)):
         dx, dy = float(after[0]) - float(before[0]), float(after[1]) - float(before[1])
