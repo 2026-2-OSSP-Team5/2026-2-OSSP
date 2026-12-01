@@ -14,7 +14,7 @@ import core
 st.set_page_config(page_title='슬라이드 평가', layout='wide')
 @st.cache_resource
 def register_timer():
-    return components.component('slide_question_timer', html='<div id="trial"></div>', js=(core.ROOT / 'timer.js').read_text(encoding='utf-8'))
+    return components.component('slide_question_timer', html='<div id="trial"></div>', css='@media (max-width:900px){#trial{grid-template-columns:1fr!important}#trial img{max-height:45vh!important}}', js=(core.ROOT / 'timer.js').read_text(encoding='utf-8'))
 
 
 timer = register_timer()
@@ -58,7 +58,8 @@ demo = not token
 if demo:
     st.warning('체험용 화면입니다. 입력은 연구 데이터에 저장되지 않습니다.')
     kind = st.sidebar.selectbox('확인할 절차', ['외부 평가(실험 1 → 3)', '팀 내부 진단 평가', 'PPT 수정 작업', '결과물 평가'])
-    arm = st.sidebar.selectbox('운영자 확인용 배정', ['X1', 'Y1', 'X2', 'Y2', 'A', 'B'])
+    arms = {'PPT 수정 작업':['A','B'], '팀 내부 진단 평가':['INTERNAL'], '결과물 평가':['BLIND']}.get(kind, ['X1','Y1','X2','Y2'])
+    arm = st.sidebar.selectbox('운영자 확인용 배정', arms)
     kinds = {'외부 평가(실험 1 → 3)':'audience', '팀 내부 진단 평가':'internal', 'PPT 수정 작업':'editor', '결과물 평가':'reviewer'}
     s = {'code':'DEMO', 'kind':kinds[kind], 'arm':arm, 'manifest':core.load('demo.json')}
     if st.sidebar.button('체험 초기화'):
@@ -165,6 +166,10 @@ if kind in ['audience', 'internal']:
             survey('읽기 쉬운 정도', [('rating','이 자료는 얼마나 읽기 쉬웠나요?',RATE)], key)
             st.stop()
     st.success('실험 1과 3의 답변을 모두 저장했습니다.' if not demo else '체험을 마쳤습니다. 연구 응답은 저장하지 않았습니다.')
+    if demo:
+        st.subheader('문항별 측정시간 확인 · 체험용')
+        st.caption('연습 문항과 5점 평정 시간은 제외했습니다. 이 표는 연구 응답으로 저장되지 않습니다.')
+        st.table([{'자료':v['base_id'], '질문':v['question_id'], '풀이시간(초)':round(v['elapsed_ms']/1000,3), '탭 이탈(초)':round(v['hidden_ms']/1000,3)} for k,v in rec.items() if k.startswith('e3:')])
 
 elif kind == 'editor':
     group = arm if arm in ['A','B'] else 'A'
