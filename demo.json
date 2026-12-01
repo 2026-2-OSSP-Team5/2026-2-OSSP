@@ -1,6 +1,8 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "revision": "materials_v2_20261201",
   "reviewed": true,
+  "independent_gold_ready": false,
   "e1": [
     {
       "image": "assets/C02_marked.png",
@@ -10,24 +12,213 @@
           "region": "A",
           "claim": "상단 “2.3 Cramer 공식” 제목의 글자와 배경 대비가 부족하다.",
           "fix": "제목의 글자색을 더 진하게 조절한다.",
-          "label": ""
+          "label": "글자와 배경의 대비 부족"
         },
         {
           "id": "D01-B",
           "region": "B",
           "claim": "상단 “<Thm> Cramer 공식” 문장이 슬라이드 오른쪽 밖으로 잘려 있다.",
           "fix": "문장이 화면 안에 들어오도록 왼쪽으로 옮긴다.",
-          "label": ""
+          "label": "제시한 위치의 문제 설명"
         },
         {
           "id": "D01-C",
           "region": "C",
           "claim": "아래 해 공식의 분자 B_k 글자가 너무 작다.",
           "fix": "수식의 비율을 유지하며 해당 수식을 확대한다.",
-          "label": ""
+          "label": "글자 크기 부족"
         }
       ],
       "id": "C02"
+    },
+    {
+      "image": "assets/C03_marked.png",
+      "claims": [
+        {
+          "id": "D02-A",
+          "region": "A",
+          "claim": "가운데 계산식의 “adj A B =” 부분에서 글자와 배경 대비가 부족하다.",
+          "fix": "해당 수식의 글자색을 더 진하게 조절한다.",
+          "label": "글자와 배경의 대비 부족"
+        },
+        {
+          "id": "D02-B",
+          "region": "B",
+          "claim": "상단 “pf.”로 시작하는 증명 설명의 글자가 작아 읽기 어렵다.",
+          "fix": "증명 설명의 글자를 키울 수 있는지 검토한다.",
+          "label": "글자 크기 부족"
+        },
+        {
+          "id": "D02-C",
+          "region": "C",
+          "claim": "맨 아래 행렬식 설명이 슬라이드 하단 밖으로 잘려 보인다.",
+          "fix": "해당 설명을 위로 이동한다.",
+          "label": "제시한 위치의 문제 설명"
+        }
+      ],
+      "id": "C03"
+    },
+    {
+      "image": "assets/H08_marked.png",
+      "claims": [
+        {
+          "id": "D03-A",
+          "region": "A",
+          "claim": "상단 파란색 “1. 데이터 전처리” 제목은 배경과 대비가 거의 없어 읽기 어렵다.",
+          "fix": "제목을 검은색으로 바꾼다.",
+          "label": "제시한 위치의 문제 설명"
+        },
+        {
+          "id": "D03-B",
+          "region": "B",
+          "claim": "왼쪽 아래 관계표의 “COD” 열 머리글 글자가 너무 작다.",
+          "fix": "관계표의 글자를 키우거나 표를 분리한다.",
+          "label": "글자 크기 부족"
+        },
+        {
+          "id": "D03-C",
+          "region": "C",
+          "claim": "슬라이드 전체의 정보량이 많아 한 번에 읽기 어렵다.",
+          "fix": "관련 내용을 여러 장으로 분리할 수 있는지 검토한다.",
+          "label": "제시한 위치의 문제 설명"
+        }
+      ],
+      "id": "H08"
+    },
+    {
+      "image": "assets/H14_marked.png",
+      "claims": [
+        {
+          "id": "D04-A",
+          "region": "A",
+          "claim": "표의 Functional 처리 규칙 두 줄 사이 간격이 좁다.",
+          "fix": "행 높이와 함께 줄 간격을 넓힌다.",
+          "label": "제시한 위치의 문제 설명"
+        },
+        {
+          "id": "D04-B",
+          "region": "B",
+          "claim": "나머지 변수 처리 표의 오른쪽 “처리” 열이 슬라이드 밖으로 잘려 있다.",
+          "fix": "표 전체를 왼쪽으로 옮긴다.",
+          "label": "제시한 위치의 문제 설명"
+        },
+        {
+          "id": "D04-C",
+          "region": "C",
+          "claim": "슬라이드 전체의 정보량이 많아 한 번에 읽기 어렵다.",
+          "fix": "변수군을 나누어 표를 여러 장으로 분리한다.",
+          "label": "제시한 위치의 문제 설명"
+        }
+      ],
+      "id": "H14"
+    },
+    {
+      "image": "assets/H19_marked.png",
+      "claims": [
+        {
+          "id": "D05-A",
+          "region": "A",
+          "claim": "표의 마지막 세 행 글자가 서로 포개져 읽을 수 없다.",
+          "fix": "행 높이를 늘려 글자의 겹침을 해소한다.",
+          "label": "제시한 위치의 문제 설명"
+        },
+        {
+          "id": "D05-B",
+          "region": "B",
+          "claim": "표의 “LandSlopeGentle” 글자가 작아 읽기 어렵다.",
+          "fix": "표 글자를 키울 수 있는지 검토한다.",
+          "label": "글자 크기 부족"
+        },
+        {
+          "id": "D05-C",
+          "region": "C",
+          "claim": "맨 아래 영문 바닥글의 글자와 배경 대비가 부족하다.",
+          "fix": "바닥글 색을 더 진하게 조절한다.",
+          "label": "글자와 배경의 대비 부족"
+        }
+      ],
+      "id": "H19"
+    },
+    {
+      "image": "assets/J05_marked.png",
+      "claims": [
+        {
+          "id": "D06-A",
+          "region": "A",
+          "claim": "아래 “출처: 안산도서관[감골]” 글자가 너무 작다.",
+          "fix": "출처 글자를 키운다.",
+          "label": "글자 크기 부족"
+        },
+        {
+          "id": "D06-B",
+          "region": "B",
+          "claim": "오른쪽 위 페이지 번호가 표시 공간을 벗어나 읽기 어렵다.",
+          "fix": "페이지 번호 글상자의 높이·위치를 조정한다.",
+          "label": "제시한 위치의 문제 설명"
+        },
+        {
+          "id": "D06-C",
+          "region": "C",
+          "claim": "게시글 캡처 이미지가 슬라이드 오른쪽 밖으로 벗어나 이미지 일부가 보이지 않는다.",
+          "fix": "게시글 캡처 이미지를 왼쪽으로 옮겨 전체가 보이게 한다.",
+          "label": "제시한 위치의 문제 설명"
+        }
+      ],
+      "id": "J05"
+    },
+    {
+      "image": "assets/J12_marked.png",
+      "claims": [
+        {
+          "id": "D07-A",
+          "region": "A",
+          "claim": "중앙 Usecase Diagram은 흰 배경 위 흰 글자로 되어 있어 노드 이름을 읽을 수 없다.",
+          "fix": "노드 이름을 검은색으로 바꾼다.",
+          "label": "제시한 위치의 문제 설명"
+        },
+        {
+          "id": "D07-B",
+          "region": "B",
+          "claim": "상단 제목이 화면 왼쪽 가장자리에 너무 가까워 읽기 불편하다.",
+          "fix": "제목을 화면 안쪽으로 조금 이동할지 검토한다.",
+          "label": "제시한 위치의 문제 설명"
+        },
+        {
+          "id": "D07-C",
+          "region": "C",
+          "claim": "오른쪽 위 페이지 번호가 표시 공간을 벗어나 읽기 어렵다.",
+          "fix": "페이지 번호 글상자의 높이·위치를 조정한다.",
+          "label": "제시한 위치의 문제 설명"
+        }
+      ],
+      "id": "J12"
+    },
+    {
+      "image": "assets/J21_marked.png",
+      "claims": [
+        {
+          "id": "D08-A",
+          "region": "A",
+          "claim": "하단 표의 첫 번째 이름과 주황색 바탕의 대비가 부족하다.",
+          "fix": "이름과 표 머리행 바탕색의 대비를 높인다.",
+          "label": "글자와 배경의 대비 부족"
+        },
+        {
+          "id": "D08-B",
+          "region": "B",
+          "claim": "팀원 캐릭터 그림이 하단 역할표를 덮어 글자를 가리고 있다.",
+          "fix": "캐릭터 그림을 위로 이동한다.",
+          "label": "제시한 위치의 문제 설명"
+        },
+        {
+          "id": "D08-C",
+          "region": "C",
+          "claim": "하단 표 세 번째 열의 “GUI 디자인 및 구현” 글자가 너무 작다.",
+          "fix": "역할표의 글자를 키우거나 표를 분리한다.",
+          "label": "글자 크기 부족"
+        }
+      ],
+      "id": "J21"
     }
   ],
   "e2": {
@@ -36,61 +227,541 @@
   },
   "e3": [
     {
-      "id": "DEMO_PAIR",
+      "id": "P01",
+      "title": "근로계약서 작성",
       "condition": "pair",
-      "before": "assets/DEMO_before.png",
-      "after": "assets/DEMO_after.png",
+      "before": "assets/materials_v2/P01_0.png",
+      "after": "assets/materials_v2/P01_1.png",
       "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
       "questions": [
         {
-          "id": "demo-q1",
-          "stem": "2월 대출 건수는 몇 권인가요?",
+          "id": "P01-Q1",
+          "stem": "슬라이드 제목에서 작성하려는 문서는 무엇인가요?",
           "options": [
-            "20권",
-            "40권",
-            "30권"
-          ],
-          "answer": 1
+            "근로계약서",
+            "자기소개서",
+            "사업계획서",
+            "회의록"
+          ]
         },
         {
-          "id": "demo-q2",
-          "stem": "대출 건수가 가장 적은 달은 언제인가요?",
+          "id": "P01-Q2",
+          "stem": "왼쪽 위에 표시된 교육 주제는 무엇인가요?",
           "options": [
-            "1월",
-            "2월",
-            "3월"
-          ],
-          "answer": 0
+            "개인정보보호교육",
+            "노동인권교육",
+            "소방안전교육",
+            "정보보안교육"
+          ]
         }
       ]
     },
     {
-      "id": "DEMO_NORMAL",
-      "condition": "normal",
-      "image": "assets/DEMO_after.png",
+      "id": "P02",
+      "title": "공공누리 적용절차",
+      "condition": "pair",
+      "before": "assets/materials_v2/P02_0.png",
+      "after": "assets/materials_v2/P02_1.png",
       "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
       "questions": [
         {
-          "id": "demo-q1",
-          "stem": "2월 대출 건수는 몇 권인가요?",
+          "id": "P02-Q1",
+          "stem": "공공누리 적용절차의 2단계는 무엇을 확인하는 단계인가요?",
           "options": [
-            "20권",
-            "40권",
-            "30권"
-          ],
-          "answer": 1
+            "저작물성",
+            "지원 금액",
+            "저작권",
+            "유형별 색상"
+          ]
         },
         {
-          "id": "demo-q2",
-          "stem": "대출 건수가 가장 적은 달은 언제인가요?",
+          "id": "P02-Q2",
+          "stem": "슬라이드에서 1유형에 제시한 두 가지 조건은 무엇인가요?",
           "options": [
-            "1월",
-            "2월",
-            "3월"
-          ],
-          "answer": 0
+            "직원 개인 작성·단순 이용허락",
+            "상업적 이용 금지·변경 금지",
+            "공익적 이해관계·기관 존속 영향",
+            "직원 업무상 작성·저작재산권 전부 양도"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P03",
+      "title": "산업혁명과 노동자의 삶",
+      "condition": "pair",
+      "before": "assets/materials_v2/P03_0.png",
+      "after": "assets/materials_v2/P03_1.png",
+      "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
+      "questions": [
+        {
+          "id": "P03-Q1",
+          "stem": "그림 아래에 적힌 작품의 제작 연도는 언제인가요?",
+          "options": [
+            "1951년",
+            "2001년",
+            "1851년",
+            "1915년"
+          ]
+        },
+        {
+          "id": "P03-Q2",
+          "stem": "슬라이드 제목이 던지는 질문은 무엇인가요?",
+          "options": [
+            "미술 작품은 어떻게 거래될까?",
+            "산업혁명으로 노동자의 삶은 나아졌을까?",
+            "산업혁명은 어떤 발명으로 시작됐을까?",
+            "도시의 인구는 얼마나 늘었을까?"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N01",
+      "title": "도서 관리 서비스의 역할",
+      "condition": "normal",
+      "image": "assets/materials_v2/N01.png",
+      "reviewed": true,
+      "normal_selection": "기존 원본 중 본문이 충분히 크고 주요 정보가 겹치지 않는 자료를 시각 검토하여 참고 대조로 선정",
+      "questions": [
+        {
+          "id": "N01-Q1",
+          "stem": "관리자의 핵심기능으로 제시한 것은 무엇인가요?",
+          "options": [
+            "도서 등록/삭제",
+            "회원 포인트 지급",
+            "이미지 배경 제거",
+            "Word Count 계산"
+          ]
+        },
+        {
+          "id": "N01-Q2",
+          "stem": "이용자가 도서 검색/예약과 함께 할 수 있는 것은 무엇인가요?",
+          "options": [
+            "급여 계산",
+            "도서 훼손 등록 및 현황 조회",
+            "로봇 조향",
+            "저작권 양도"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P04",
+      "title": "패션 이미지 데이터 수집·전처리",
+      "condition": "pair",
+      "before": "assets/materials_v2/P04_0.png",
+      "after": "assets/materials_v2/P04_1.png",
+      "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
+      "questions": [
+        {
+          "id": "P04-Q1",
+          "stem": "이미지 데이터 수집에 사용한 도구로 제시된 것은 무엇인가요?",
+          "options": [
+            "Spark",
+            "Oracle",
+            "FATKUN",
+            "FeignClient"
+          ]
+        },
+        {
+          "id": "P04-Q2",
+          "stem": "데이터 정제 단계에서는 어떤 사진을 추출하나요?",
+          "options": [
+            "배경이 어두운 사진",
+            "흑백 사진",
+            "사람이 없는 사진",
+            "정자세로 서 있는 사진"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P05",
+      "title": "서비스 고도화 방안",
+      "condition": "pair",
+      "before": "assets/materials_v2/P05_0.png",
+      "after": "assets/materials_v2/P05_1.png",
+      "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
+      "questions": [
+        {
+          "id": "P05-Q1",
+          "stem": "LLM을 활용해 추가하려는 기능은 무엇인가요?",
+          "options": [
+            "채팅 메시지 답장 추천",
+            "도서 대출기한 연장",
+            "가스 누출 감지",
+            "엑셀 파일 압축"
+          ]
+        },
+        {
+          "id": "P05-Q2",
+          "stem": "빠른 Word Count 계산을 위해 도입하려는 것은 무엇인가요?",
+          "options": [
+            "Java Swing",
+            "Spark 클러스터링 모드",
+            "PDA 아이콘 참조",
+            "공공누리 1유형"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P06",
+      "title": "Unity 도장로봇 시뮬레이터",
+      "condition": "pair",
+      "before": "assets/materials_v2/P06_0.png",
+      "after": [
+        "assets/materials_v2/P06_1.png",
+        "assets/materials_v2/P06_2.png",
+        "assets/materials_v2/P06_3.png"
+      ],
+      "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
+      "questions": [
+        {
+          "id": "P06-Q1",
+          "stem": "설명 ⓐ의 중앙 연두색 사각형은 무엇을 나타내나요?",
+          "options": [
+            "시뮬레이션 제한시간",
+            "장애물의 크기",
+            "현재 도장로봇의 위치",
+            "도장 완료 비율"
+          ]
+        },
+        {
+          "id": "P06-Q2",
+          "stem": "설명 ⓑ에서 시뮬레이팅한다고 제시한 바퀴 수는 몇 개인가요?",
+          "options": [
+            "6개",
+            "2개",
+            "3개",
+            "4개"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N02",
+      "title": "도서 관리 서비스의 개발 환경",
+      "condition": "normal",
+      "image": "assets/materials_v2/N02.png",
+      "reviewed": true,
+      "normal_selection": "기존 원본 중 본문이 충분히 크고 주요 정보가 겹치지 않는 자료를 시각 검토하여 참고 대조로 선정",
+      "questions": [
+        {
+          "id": "N02-Q1",
+          "stem": "사용한 운영체제로 표시된 것은 무엇인가요?",
+          "options": [
+            "macOS",
+            "Android",
+            "Windows 10",
+            "Ubuntu 22.04"
+          ]
+        },
+        {
+          "id": "N02-Q2",
+          "stem": "GUI 구현에 사용한 것으로 제시한 것은 무엇인가요?",
+          "options": [
+            "Unity",
+            "Spark",
+            "React",
+            "Java Swing"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P07",
+      "title": "게임 데이터 파이프라인",
+      "condition": "pair",
+      "before": "assets/materials_v2/P07_0.png",
+      "after": "assets/materials_v2/P07_1.png",
+      "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
+      "questions": [
+        {
+          "id": "P07-Q1",
+          "stem": "Excel/CSV 다음에 오는 두 번째 단계는 무엇인가요?",
+          "options": [
+            "Raw JSON",
+            "Reflection",
+            "DT / PDA",
+            "Runtime"
+          ]
+        },
+        {
+          "id": "P07-Q2",
+          "stem": "표의 입력 데이터 항목에 제시된 Excel 파일 수는 몇 개인가요?",
+          "options": [
+            "12개",
+            "14개",
+            "22개",
+            "11개"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P08",
+      "title": "교육 지원 정책의 사각지대",
+      "condition": "pair",
+      "before": "assets/materials_v2/P08_0.png",
+      "after": "assets/materials_v2/P08_1.png",
+      "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
+      "questions": [
+        {
+          "id": "P08-Q1",
+          "stem": "교육급여 항목에서 고등학생 지원 금액으로 표시된 값은 무엇인가요?",
+          "options": [
+            "33.9만원",
+            "67.9만원",
+            "76.8만원",
+            "26만원"
+          ]
+        },
+        {
+          "id": "P08-Q2",
+          "stem": "사각지대 해소 방향에서 선행을 권고한 방안 2는 무엇인가요?",
+          "options": [
+            "전체 지원 폐지",
+            "학교별 개별 평가",
+            "소득 구간별 차등 지원",
+            "생활형 전환 우선"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P09",
+      "title": "공통 분석 프레임워크",
+      "condition": "pair",
+      "before": "assets/materials_v2/P09_0.png",
+      "after": "assets/materials_v2/P09_1.png",
+      "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
+      "questions": [
+        {
+          "id": "P09-Q1",
+          "stem": "연봉 수준을 비교할 때 사용하는 주요 출처는 무엇인가요?",
+          "options": [
+            "잡플래닛 / 사람인",
+            "사람인 / 원티드",
+            "채용 공고 필터",
+            "Naver OpenAPI"
+          ]
+        },
+        {
+          "id": "P09-Q2",
+          "stem": "취준 트렌드 항목의 주요 출처로 적힌 것은 무엇인가요?",
+          "options": [
+            "Oracle SQL Developer",
+            "Naver OpenAPI",
+            "Pinterest",
+            "Excel / CSV"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N03",
+      "title": "개발 일정",
+      "condition": "normal",
+      "image": "assets/materials_v2/N03.png",
+      "reviewed": true,
+      "normal_selection": "기존 원본 중 본문이 충분히 크고 주요 정보가 겹치지 않는 자료를 시각 검토하여 참고 대조로 선정",
+      "questions": [
+        {
+          "id": "N03-Q1",
+          "stem": "전체 프로그램 연결·오류 수정·발표회 준비 일정은 언제인가요?",
+          "options": [
+            "01.11~01.12",
+            "02.01~02.03",
+            "01.06~01.07",
+            "01.07~01.09"
+          ]
+        },
+        {
+          "id": "N03-Q2",
+          "stem": "01.06~01.07에 진행하는 작업은 무엇인가요?",
+          "options": [
+            "최종 보고서 심사",
+            "브레인스토밍·주요 기능 정의",
+            "프로그램 배포",
+            "전체 프로그램 연결"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P10",
+      "title": "개발 프로젝트 회고",
+      "condition": "pair",
+      "before": "assets/materials_v2/P10_0.png",
+      "after": "assets/materials_v2/P10_1.png",
+      "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
+      "questions": [
+        {
+          "id": "P10-Q1",
+          "stem": "서비스 간 통신 과정에서 미리 정의하지 않아 어려움을 겪었다고 적힌 것은 무엇인가요?",
+          "options": [
+            "사용자 프로필 사진",
+            "화면 색상표",
+            "공통 요청·응답 DTO",
+            "지원 금액"
+          ]
+        },
+        {
+          "id": "P10-Q2",
+          "stem": "두 회고에서 공통으로 언급한 구조·설계 키워드는 무엇인가요?",
+          "options": [
+            "LLM과 Spark",
+            "Windows와 Oracle",
+            "Unity와 OpenCV",
+            "MSA와 DDD"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P11",
+      "title": "스마트 오피스 구성",
+      "condition": "pair",
+      "before": "assets/materials_v2/P11_0.png",
+      "after": "assets/materials_v2/P11_1.png",
+      "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
+      "questions": [
+        {
+          "id": "P11-Q1",
+          "stem": "사진에서 함께 표시된 두 가지 표시장치 약어는 무엇인가요?",
+          "options": [
+            "LCD와 LED",
+            "DTO와 DDD",
+            "CSV와 JSON",
+            "GUI와 IDE"
+          ]
+        },
+        {
+          "id": "P11-Q2",
+          "stem": "가스감지·불꽃감지 라벨 오른쪽에 표시된 항목은 무엇인가요?",
+          "options": [
+            "적외선수신",
+            "초음파",
+            "LCD",
+            "서보모터"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P12",
+      "title": "농촌 의료 실증 대상 지역",
+      "condition": "pair",
+      "before": "assets/materials_v2/P12_0.png",
+      "after": "assets/materials_v2/P12_1.png",
+      "reviewed": true,
+      "content_check": "각 문항의 근거가 수정 전과 수정 후 전체 자료에 공통으로 존재함",
+      "questions": [
+        {
+          "id": "P12-Q1",
+          "stem": "슬라이드의 빨간 글씨에 표시된 의료기관·의료진 수는 각각 얼마인가요?",
+          "options": [
+            "1곳·2명",
+            "3곳·3명",
+            "1곳·1명",
+            "2곳·1명"
+          ]
+        },
+        {
+          "id": "P12-Q2",
+          "stem": "슬라이드가 빨간 글씨로 제시한 고령 인구 비율은 약 얼마인가요?",
+          "options": [
+            "73%",
+            "23%",
+            "43%",
+            "53%"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N04",
+      "title": "도서 관리 서비스의 향후 개선",
+      "condition": "normal",
+      "image": "assets/materials_v2/N04.png",
+      "reviewed": true,
+      "normal_selection": "기존 원본 중 본문이 충분히 크고 주요 정보가 겹치지 않는 자료를 시각 검토하여 참고 대조로 선정",
+      "questions": [
+        {
+          "id": "N04-Q1",
+          "stem": "도서 훼손 누적 데이터는 무엇을 예측하는 데 활용하나요?",
+          "options": [
+            "로봇 속도",
+            "고령 인구 비율",
+            "도서 훼손자",
+            "저작권 유형"
+          ]
+        },
+        {
+          "id": "N04-Q2",
+          "stem": "도서 종류와 대출 현황을 연계해 예측하려는 대상은 무엇인가요?",
+          "options": [
+            "월별 급여",
+            "이미지 배경색",
+            "신규 직원 수",
+            "집중 관리 도서"
+          ]
         }
       ]
     }
-  ]
+  ],
+  "asset_sha256": {
+    "assets/C02_marked.png": "9d2cefa8cc6367e3e6a7af5293dc631fd617d21811a83ca266b67f6998d892f9",
+    "assets/C03_marked.png": "196588f1349fddac4c1afe6107770cea6c4d1f8a3d24c7b4081c9d3b219c55f6",
+    "assets/H08_marked.png": "7b60113ff6e39249afb7d5386afe2323cf4316001f4b87ce684d9d514846c39d",
+    "assets/H14_marked.png": "986ba13730bd21df579c3da1a56c690ef0e4607abee7509034a2057347772367",
+    "assets/H19_marked.png": "fd4075f449211471f6fe06c79044d6494c47fd293b183b50704b4ff5a0d4135d",
+    "assets/HousePrice_original.pptx": "4bdc96b0f554f05d9a35105f5e393e28fbd9e0e779b7cb4068b12a1971c2c028",
+    "assets/J05_marked.png": "2bcf8d9c89c1eb1ee04c9826bbd3badcc5bb318cf845ff2b9175111f8cd91112",
+    "assets/J12_marked.png": "4983d419d7d574bdfc712606621dcfd300e988c2dde66ef674b3718615b2d712",
+    "assets/J21_marked.png": "fb905643cee02cd79fd914acb068636ce5ea1778583590c023bc8c5ead72a7f4",
+    "assets/materials_v2/N01.png": "0fcee904c0f96349f251df2e7660f64527ce2993e88ddd5fb0103f4dd90e8cfb",
+    "assets/materials_v2/N02.png": "e2b127a7c35ae26da40b3682797e7b07acae416868c933464cb8aab69e2ac764",
+    "assets/materials_v2/N03.png": "140aa951f1de1fd17039635ce106bb9057a94551e952ab1689a0aff8892e4240",
+    "assets/materials_v2/N04.png": "e466c45ccff862bdf7e45fa09f2d50bb8ac0fe1746661d726a237473c5786c0e",
+    "assets/materials_v2/P01_0.png": "d31c1fd661a65494ef49b5ec3275ab0cb8c997b475631cd065f009275ee13e93",
+    "assets/materials_v2/P01_1.png": "18e28d475599c5a790909b0e3539beaec73bb2fdca8241bbdc6490dc9fb71624",
+    "assets/materials_v2/P02_0.png": "0458709e19e964d0ebd7e5fcac5c1df68b58962da4d598653e2f0c36c20f01c8",
+    "assets/materials_v2/P02_1.png": "d19c7981c10aa144ca697a81665cbe36da092b4e6bd18e931aae7b425a8bde64",
+    "assets/materials_v2/P03_0.png": "d89ae394e895c5b092931e5e589bf9b66eaf233e6c7ffcf4291093f10aedb983",
+    "assets/materials_v2/P03_1.png": "d0572c9f2f123c853cd3ac4901d22756b12c18b4e012b4073b1cf5b4efbce6a0",
+    "assets/materials_v2/P04_0.png": "bec70e757c6c7385bb0ec16ea45255588f4130cf9d89ee2a809b66c275a0f263",
+    "assets/materials_v2/P04_1.png": "a63fb2aa94b8ae1a28878c483fae6f957d2919689d416defee10fa8ffb6fbbb2",
+    "assets/materials_v2/P05_0.png": "5c34af196a4585f0ab3e92e456351118347442dbccd9399dc9747c5f09dfad14",
+    "assets/materials_v2/P05_1.png": "1fd9efb6de8ba9882bb6b94b9dbc30f740591b00a8e5f6a9081e61e96656de25",
+    "assets/materials_v2/P06_0.png": "5bdf722a409c037a3c4106b92e785621dd1d29c48b4ae67701d71cff3355625a",
+    "assets/materials_v2/P06_1.png": "64492323c184fbf3e3cb9129a74e2921732d4461d034e2c4632c1ea754765f9f",
+    "assets/materials_v2/P06_2.png": "2a1810282f9b824f02d8b22315da16f947760a7176469c725c79c6894b1d0aa4",
+    "assets/materials_v2/P06_3.png": "73d2ed89e6d4edf22726d9ff4ba148e3f7244a1cc7eabdc2c1205b2d9cf49833",
+    "assets/materials_v2/P07_0.png": "e7cdf57a831851a9b47db044f68367260ebd31cf15001d6a3b1d668b61584f58",
+    "assets/materials_v2/P07_1.png": "15267caf644ebc766d254670b23fba47df36cf59d53c470b0c3f24ceb03107f1",
+    "assets/materials_v2/P08_0.png": "bca1a93a0a25911e1708205c3304d34887b0113e45d5f46903fdbb4761053f53",
+    "assets/materials_v2/P08_1.png": "7044acfa262677836628d87551262bb4e653ebc5638b1e12b86e375c5d20a27e",
+    "assets/materials_v2/P09_0.png": "a782d052fb9b43c5045b87462e5392f766aa8b8b8dc92d469784076b3b1f32fb",
+    "assets/materials_v2/P09_1.png": "21f4035d8934d5086dd1f66267f45d4ba3a6adf3d83fe00b59f4a9fa2b65ec8a",
+    "assets/materials_v2/P10_0.png": "d266ed1d42e96163d4d33138e52b079dc0171d65be42e4528c88ccef8e8f6839",
+    "assets/materials_v2/P10_1.png": "d3bb75a285395f3416d89ddfe13a14d0237d6593e0b57ddbc43576834341df96",
+    "assets/materials_v2/P11_0.png": "90f052acefecc48ae2800b3e74a371e2bfe0480cc890ad5cff4f4764eb8049fc",
+    "assets/materials_v2/P11_1.png": "a9c9f4195c9abf9e74539528b79cf1d6be99b31fb1dfcd626ae77e1787a797a9",
+    "assets/materials_v2/P12_0.png": "c6ac0e2ce4fe2f4790d7c1776f66ac970bef1b091d18a6c23659ee1408b6b7fb",
+    "assets/materials_v2/P12_1.png": "9d52022a4d244618728f54a4b9511623b1a2b348d3b63008dfd55aa7afa7a442"
+  }
 }

@@ -1,0 +1,29 @@
+{
+  "id": "DEMO_PAIR",
+  "condition": "pair",
+  "before": "assets/DEMO_before.png",
+  "after": "assets/DEMO_after.png",
+  "reviewed": true,
+  "questions": [
+    {
+      "id": "demo-q1",
+      "stem": "2월 대출 건수는 몇 권인가요?",
+      "options": [
+        "20권",
+        "40권",
+        "30권"
+      ],
+      "answer": 1
+    },
+    {
+      "id": "demo-q2",
+      "stem": "대출 건수가 가장 적은 달은 언제인가요?",
+      "options": [
+        "1월",
+        "2월",
+        "3월"
+      ],
+      "answer": 0
+    }
+  ]
+}

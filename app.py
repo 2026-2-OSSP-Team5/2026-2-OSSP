@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import mimetypes
 import os
@@ -13,11 +14,11 @@ import core
 
 st.set_page_config(page_title='슬라이드 평가', layout='wide')
 @st.cache_resource
-def register_timer():
+def register_timer(source_hash):
     return components.component('slide_question_timer', html='<div id="trial"></div>', css='@media (max-width:900px){#trial{grid-template-columns:1fr!important}#trial img{max-height:45vh!important}}', js=(core.ROOT / 'timer.js').read_text(encoding='utf-8'))
 
 
-timer = register_timer()
+timer = register_timer(hashlib.sha256((core.ROOT/'timer.js').read_bytes()).hexdigest())
 RATE = ['1 매우 어려움', '2 어려움', '3 보통', '4 쉬움', '5 매우 쉬움']
 
 
@@ -25,12 +26,21 @@ def put(key, value):
     if demo:
         rec[key] = value
     else:
-        core.save(token, key, value)
+        try:
+            core.save(token, key, value)
+        except (ValueError,RuntimeError) as error:
+            st.error(str(error))
+            st.button('저장 다시 시도',key='retry-'+key)
+            st.stop()
     st.rerun()
 
 
 def image(path):
-    st.image(str(core.asset(path)), width='stretch')
+    st.image(core.asset_bytes(path,m), width='stretch')
+
+
+def images_for(slide, variant):
+    return ['data:'+mimetypes.guess_type(path)[0]+';base64,'+base64.b64encode(core.asset_bytes(path,m)).decode() for path in core.page_paths(slide,variant)]
 
 
 def question(label, choices, key):
@@ -56,11 +66,11 @@ if os.environ.get('SURVEY_DEMO_ONLY') == '1' and token:
     st.stop()
 demo = not token
 if demo:
-    st.warning('체험용 화면입니다. 입력은 연구 데이터에 저장되지 않습니다.')
-    kind = st.sidebar.selectbox('확인할 절차', ['외부 평가(실험 1 → 3)', '팀 내부 진단 평가', 'PPT 수정 작업', '결과물 평가'])
+    st.warning('설문 검토·체험용입니다. 입력은 연구 데이터에 저장되지 않습니다.')
+    kind = st.sidebar.selectbox('확인할 절차', ['외부 평가(실험 1 → 3)', '팀 내부 진단 평가', 'PPT 수정 작업', '결과물 평가', '자료·문항 검토'])
     arms = {'PPT 수정 작업':['A','B'], '팀 내부 진단 평가':['INTERNAL'], '결과물 평가':['BLIND']}.get(kind, ['X1','Y1','X2','Y2'])
     arm = st.sidebar.selectbox('운영자 확인용 배정', arms)
-    kinds = {'외부 평가(실험 1 → 3)':'audience', '팀 내부 진단 평가':'internal', 'PPT 수정 작업':'editor', '결과물 평가':'reviewer'}
+    kinds = {'외부 평가(실험 1 → 3)':'audience', '팀 내부 진단 평가':'internal', 'PPT 수정 작업':'editor', '결과물 평가':'reviewer','자료·문항 검토':'materials'}
     s = {'code':'DEMO', 'kind':kinds[kind], 'arm':arm, 'manifest':core.load('demo.json')}
     if st.sidebar.button('체험 초기화'):
         st.session_state.clear()
@@ -68,7 +78,11 @@ if demo:
     token = 'demo-' + st.session_state.setdefault('demo_nonce', secrets.token_hex(8)) + '-' + s['kind'] + arm
     rec = st.session_state.setdefault('demo_buckets', {}).setdefault(token, {})
 else:
-    s = core.session(token)
+    try:
+        s = core.session(token)
+    except (RuntimeError,ValueError):
+        st.error('저장 서버에 연결하지 못했습니다. 잠시 후 다시 접속하거나 운영자에게 알려 주세요.')
+        st.stop()
     if not s:
         st.error('운영자가 발급한 개인별 참여 링크를 확인해 주세요.')
         st.stop()
@@ -79,8 +93,29 @@ else:
 m, kind, arm = s['manifest'], s['kind'], s['arm']
 st.title('슬라이드 평가')
 st.caption('참가자 코드: '+s['code'])
+if kind=='materials':
+    st.subheader('운영자 자료·문항 검토')
+    st.write('참가자 평가와 별도인 검토 화면입니다. 실제 참가자에게는 같은 원본의 한 버전만 제시합니다.')
+    options={r['id']:r for r in m['e3']}
+    selected=st.selectbox('검토할 자료',list(options),format_func=lambda sid:sid+' · '+options[sid].get('title',''))
+    slide=options[selected]
+    if slide['condition']=='pair':
+        left,right=st.columns(2)
+        with left:
+            st.markdown('**수정 전**')
+            for path in core.page_paths(slide,'before'):image(path)
+        with right:
+            st.markdown('**도구 수정 후 · 전체 페이지**')
+            for path in core.page_paths(slide,'after'):image(path)
+    else:
+        st.markdown('**정상 참고 자료**');image(slide['image'])
+    for q in slide['questions']:
+        st.markdown('**'+q['id']+' · '+q['stem']+'**')
+        st.write(' / '.join(q['options'])+' / 모르겠어요')
+    st.caption('정답은 공개 저장소와 이 검토 화면에 표시하지 않습니다. 운영자용 정답표에서 확인합니다.')
+    st.stop()
 if 'consent' not in rec:
-    st.write('익명 코드, 답변, 응답 소요시간 및 탭 이탈 여부를 연구 목적으로 기록합니다. 이름과 이메일은 묻지 않습니다. 언제든 창을 닫아 중단할 수 있습니다.')
+    st.write('익명 코드, 답변, 응답 소요시간, 자료 페이지 이동과 탭 이탈 여부를 연구 목적으로 기록합니다. PPT 수정 작업 참가자는 수정 PPTX도 제출합니다. 응답과 제출 파일은 연구팀의 비공개 Google Drive에 저장하며, 이름과 이메일은 묻지 않습니다. 언제든 창을 닫아 중단할 수 있습니다.')
     st.write('내용 이해 평가는 PC에서 진행하며, 답변 중 새로고침하거나 이전 자료로 돌아가지 마세요.')
     with st.form('consent'):
         agreed = st.checkbox('안내를 이해했으며 참여에 동의합니다.')
@@ -119,13 +154,13 @@ if kind in ['audience', 'internal']:
         st.success('팀 내부 평가를 마쳤습니다.')
         st.stop()
     if 'e3_ready' not in rec:
-        st.info('이제 슬라이드의 내용을 이해하는 평가를 진행합니다. 질문은 한 번에 하나씩 표시합니다. 처음 질문은 슬라이드 읽는 시간도 포함합니다.')
+        st.info('이제 슬라이드의 내용을 이해하는 평가를 진행합니다. 질문은 한 번에 하나씩 표시합니다. 처음 질문은 슬라이드 읽는 시간도 포함합니다. 여러 페이지인 자료는 이전·다음 페이지 버튼으로 전체 자료를 볼 수 있으며, 페이지를 넘기는 시간도 풀이시간에 포함됩니다.')
         if st.button('내용 이해 평가 시작'):
             put('e3_ready', {'at':time.time()})
         st.stop()
     if 'practice' not in rec:
         st.subheader('연습 문항 · 분석에서 제외')
-        practice = core.load('demo.json')['e3'][0]
+        practice = core.load('practice.json')
         q = practice['questions'][0]
         p = core.asset(practice['after'])
         src = 'data:image/png;base64,'+base64.b64encode(p.read_bytes()).decode()
@@ -146,17 +181,18 @@ if kind in ['audience', 'internal']:
             if key in rec:
                 continue
             st.subheader(f'내용 이해 평가 · 자료 {i+1} · 질문 {position+1}/{len(qs)}')
-            p = core.asset(slide['image'] if variant == 'normal' else slide[variant])
-            src = 'data:'+mimetypes.guess_type(p.name)[0]+';base64,'+base64.b64encode(p.read_bytes()).decode()
-            identity = token+'-'+key
-            result = timer(data={'identity':identity,'image':src,'stem':q['stem'],'options':q['options']}, key=identity, on_response_change=lambda: None)
+            sources = images_for(slide,variant)
+            identity = token+'-'+m.get('revision','v1')+'-'+key
+            result = timer(data={'identity':identity,'images':sources,'stem':q['stem'],'options':q['options']}, key=identity, on_response_change=lambda: None)
             if result.response:
                 event = dict(result.response)
                 try:
                     core.check_timing(event, q)
+                    if event.get('page_count')!=len(sources):
+                        raise ValueError('자료 페이지 수 기록이 올바르지 않습니다.')
                     if event['identity'] != identity:
                         raise ValueError('문항 식별 정보 불일치')
-                    event.update({'base_id':slide['id'],'variant':variant,'question_id':q['id'],'question_position':position+1,'correct':event['answer']==q['answer']})
+                    event.update({'base_id':slide['id'],'variant':variant,'question_id':q['id'],'question_position':position+1,'manifest_revision':m.get('revision','v1'),'correct':event['answer']==q['answer'] if 'answer' in q else None})
                     put(key, event)
                 except ValueError as e:
                     st.error(str(e))
@@ -175,8 +211,8 @@ elif kind == 'editor':
     group = arm if arm in ['A','B'] else 'A'
     st.write('PowerPoint로 수정합니다.' if group=='A' else 'PowerPoint와 SlideGuard를 함께 사용합니다.')
     st.write('같은 원본 PPT 전체를 최대 '+str(m['e2']['limit_seconds']//60)+'분 동안 수정합니다. 수치·내용은 보존하고 글자·색·배치를 고쳐 주세요.')
-    baseline = core.asset(m['e2']['baseline'])
-    st.download_button('원본 전체 PPTX 내려받기',baseline.read_bytes(),file_name='HousePrice_original.pptx')
+    baseline = core.asset_bytes(m['e2']['baseline'],m)
+    st.download_button('원본 전체 PPTX 내려받기',baseline,file_name='HousePrice_original.pptx')
     if 'e2_pre' not in rec:
         survey('연습 후 사전 설문', [('confidence','PowerPoint 수정 작업 자신감',['1 전혀 자신 없음','2 자신 없는 편','3 보통','4 자신 있는 편','5 매우 자신 있음'])], 'e2_pre')
     elif 'e2_start' not in rec:
@@ -192,18 +228,18 @@ elif kind == 'editor':
     elif 'e2_post' not in rec:
         st.caption('파일 업로드와 사후 설문 시간은 수정 작업시간에 포함하지 않습니다.')
         with st.form('e2_post'):
-            upload=st.file_uploader('수정한 PPTX',type=['pptx'])
+            upload=st.file_uploader('수정한 PPTX · 최대 20MB',type=['pptx'],max_upload_size=20)
             changes=st.text_area('원본 장 번호·위치 / 문제라고 생각한 이유 / 어떻게 수정했는지')
             missed=st.text_area('발견했지만 수정하지 못한 부분(없으면 없음)')
             effort=question('작업에 든 노력',['1 매우 적음','2 적음','3 보통','4 큼','5 매우 큼'],'effort')
             satisfaction=question('결과물 만족도',['1 매우 불만족','2 불만족','3 보통','4 만족','5 매우 만족'],'satisfaction')
             if st.form_submit_button('결과물과 사후 설문 제출'):
                 if upload and changes and missed and effort and satisfaction:
-                    name=secrets.token_hex(16)+'.pptx'
-                    if not demo:
-                        folder=core.DATA/'uploads';folder.mkdir(exist_ok=True)
-                        (folder/name).write_bytes(upload.getvalue())
-                    put('e2_post', {'output_file':name,'changes':changes,'unfixed':missed,'effort':effort,'satisfaction':satisfaction})
+                    try:
+                        file={'file_id':'demo-not-stored'} if demo else core.upload(token,upload.getvalue())
+                        put('e2_post', {'output_file':file['file_id'],'output_sha256':file.get('sha256'),'changes':changes,'unfixed':missed,'effort':effort,'satisfaction':satisfaction})
+                    except (ValueError,RuntimeError) as error:
+                        st.error(str(error))
                 else:
                     st.error('결과물과 각 항목을 확인해 주세요.')
     else:
