@@ -23,13 +23,13 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
 )
 
 from slideguard.planning.manual_split import SplitPlan, SplitPoint, preview
 
 CUT_MARK = "✂ 여기부터 새 슬라이드 ▶ "
-BUILD_TAG = "쪽 나누기 v5"  # 테스트할 때 새 버전이 실행 중인지 확인하는 표시 (창 제목에 보임)
 
 
 class _Job(QThread):
@@ -53,9 +53,15 @@ class _Job(QThread):
 def point_summary(point: SplitPoint, plan: SplitPlan) -> str:
     """고른 위치로 나눴을 때의 한 줄 결론 (자세한 숫자는 아래 두 칸 제목에 있음)."""
     limits = plan.limits
-    base = f"기준: 한 슬라이드 {limits.max_lines}줄·{limits.max_chars}자 이내 (줄 수·글자 수는 예상치)\n"
+    unit = "문장 묶음" if plan.mode == "sentence" else "문단"
+    base = (
+        f"추천 근거: {unit}의 경계를 지키고 앞뒤 분량을 고르게 나눕니다. 인용·이어지는 예시는 함께 둡니다.\n"
+    )
+    base += (
+        f"참고 기준: 한 슬라이드 {limits.max_lines}줄·{limits.max_chars}자 이내 (줄 수·글자 수는 예상치)\n"
+    )
     if point.fits:
-        return base + "두 슬라이드 모두 기준 안에 들어옵니다."
+        return base + "예상 분량은 두 슬라이드 모두 기준 안입니다. 실제 배치는 적용 전 사본에서 검증합니다."
     over = []
     if point.first_lines > limits.max_lines or point.first_chars > limits.max_chars:
         over.append("앞 쪽")
@@ -86,14 +92,26 @@ class SlideSplitDialog(QDialog):
         self.job: _Job | None = None
         self.state = "choose"  # choose(고르는 중) → split(나눈 뒤) → undone(되돌린 뒤)
 
-        self.setWindowTitle(f"쪽 나누기 · 슬라이드 {plan.slide}  ({BUILD_TAG})")
+        self.setWindowTitle(f"본문 나누기 · 슬라이드 {plan.slide}")
         self.setMinimumWidth(640)
+        self.resize(760, 680)
+        self.setStyleSheet("""
+            QDialog, QGroupBox, QScrollArea, QLabel { background:#ffffff; color:#202938; }
+            QListWidget { background:#ffffff; color:#202938; border:1px solid #d7dee8; }
+            QListWidget::item:selected { background:#e4eeff; color:#174f9c; }
+            QPushButton { background:#ffffff; color:#202938; border:1px solid #d7dee8; padding:8px; }
+            QPushButton:default { background:#2468d8; color:#ffffff; }
+            QScrollBar:vertical { background:#edf1f7; width:10px; margin:0; }
+            QScrollBar::handle:vertical { background:#8fa1b9; min-height:24px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
+        """)
 
         layout = QVBoxLayout(self)
+        unit = "문장 묶음" if plan.mode == "sentence" else "문단"
         guide = QLabel(
-            f"‘{plan.shape_name}’ 상자에서 <b>새 슬라이드의 첫 문단</b>을 고르세요. "
-            "고른 문단부터 끝까지가 바로 뒤에 생기는 새 슬라이드로 옮겨집니다.<br>"
-            "제목·그림·다른 상자는 두 슬라이드 모두에 그대로 남고, 옮긴 글은 같은 자리에서 시작합니다."
+            f"‘{plan.shape_name}’에서 <b>뒷 슬라이드의 첫 {unit}</b>을 고르세요.<br>"
+            "기존 슬라이드를 복제해 <b>제목·배경·그림·글자 서식과 상자 위치</b>를 유지합니다. "
+            "앞쪽에는 앞부분, 뒤쪽에는 뒷부분만 남기며 요약하거나 문장을 바꾸지 않습니다."
         )
         guide.setWordWrap(True)
         layout.addWidget(guide)
@@ -147,11 +165,17 @@ class SlideSplitDialog(QDialog):
         text.setTextFormat(Qt.TextFormat.PlainText)
         text.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         inner = QVBoxLayout(box)
-        inner.addWidget(text)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(text)
+        inner.addWidget(scroll)
         return box, text
 
-    def _numbered(self, paragraph) -> str:
-        return f"{paragraph.index + 1}. {preview(paragraph.text) or '(빈 줄)'}"
+    def _numbered(self, paragraph, *, complete=False) -> str:
+        text = paragraph.text.strip() if complete else preview(paragraph.text)
+        return f"{paragraph.index + 1}. {text or '(빈 줄)'}"
 
     def _refresh_pages(self):
         """아래 두 칸(앞 쪽 / 뒤 쪽)에 들어갈 문단과 예상 줄 수·글자 수를 보여 준다."""
@@ -165,8 +189,16 @@ class SlideSplitDialog(QDialog):
             self.second_text.setText("")
             return
         point = self.points[chosen]
-        before = [self._numbered(p) for p in self.plan.paragraphs if p.index < chosen and p.text.strip()]
-        after = [self._numbered(p) for p in self.plan.paragraphs if p.index >= chosen and p.text.strip()]
+        before = [
+            self._numbered(p, complete=True)
+            for p in self.plan.paragraphs
+            if p.index < chosen and p.text.strip()
+        ]
+        after = [
+            self._numbered(p, complete=True)
+            for p in self.plan.paragraphs
+            if p.index >= chosen and p.text.strip()
+        ]
 
         def title(name, lines, chars):
             ok = lines <= limits.max_lines and chars <= limits.max_chars
@@ -218,7 +250,9 @@ class SlideSplitDialog(QDialog):
             index = self.selected_index()
             if index is None:
                 return
-            self._run(lambda: self.on_split(index), "슬라이드를 나누는 중…")
+            self._run(
+                lambda: self.on_split(index), "사본에서 앞뒤 배치를 검증한 뒤 슬라이드를 나누고 있습니다…"
+            )
         elif self.state == "split":
             self._run(self.on_undo, "되돌리는 중…")
 

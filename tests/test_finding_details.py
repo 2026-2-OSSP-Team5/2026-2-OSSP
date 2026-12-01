@@ -24,6 +24,30 @@ def _sample():
     )
 
 
+def test_sentence_split_guidance_explains_design_amounts_and_source_excerpts():
+    from slideguard.ui.finding_details import inline_fix_guidance
+
+    payload = {
+        "layout_mode": "preserve",
+        "font_pt": 24,
+        "line_spacing": 1.2,
+        "cuts": [1, 2],
+        "units": [
+            {"fragments": [{"text": "앞 문장 <원문>입니다. "}]},
+            {"fragments": [{"text": "뒤 문장입니다."}]},
+        ],
+        "page_measurements": [{"chars": 12, "lines": 2}, {"chars": 8, "lines": 1}],
+    }
+    html = inline_fix_guidance(["2장으로 나누기"], split_plan=payload)
+    plain = QTextDocument()
+    plain.setHtml(html)
+    text = plain.toPlainText()
+    assert all(
+        s in text
+        for s in ("제목·배경·그림·표", "24pt", "1.2배", "본문 12자", "앞 문장 <원문>", "뒤 문장", "의미 흐름")
+    )
+
+
 @pytest.fixture(scope="module")
 def application():
     return QApplication.instance() or QApplication([])
@@ -127,3 +151,44 @@ def test_internal_skip_and_error_messages_offer_recovery_steps():
     assert "공간" in blocked and "ID" not in blocked
     assert "다시 시도" in friendly_error("com_error: (-2147418111, 'Call was rejected', None, None)")
     assert "다른 저장 폴더" in friendly_error("PermissionError: access denied")
+
+
+def test_result_rows_follow_numeric_slide_order_without_rewriting_report(application):
+    report = AnalysisReport(
+        DeckSnapshot("test.pptx", "hash", 20, 960, 540),
+        findings=[replace(_sample(), id=f"finding:{page}", shape_key=f"{page}:2") for page in (20, 5, 6, 11)],
+    )
+    widget = OverlayWidget()
+    try:
+        widget.show_report(report)
+        table = widget.findings_table
+        assert [table.item(row, 0).text() for row in range(4)] == ["5", "6", "11", "20"]
+        table.setCurrentCell(2, 0)
+        assert widget._finding.id == "finding:11"
+        assert [f.shape_key for f in report.findings] == ["20:2", "5:2", "6:2", "11:2"]
+    finally:
+        widget.close()
+
+
+def test_details_editor_stays_light_when_system_palette_is_dark(application):
+    from PySide6.QtGui import QColor, QPalette
+
+    from slideguard.ui.finding_details import TechnicalDetailsDialog
+
+    original = application.palette()
+    palette = QPalette(original)
+    palette.setColor(QPalette.ColorRole.Base, QColor("#2b2b2b"))
+    palette.setColor(QPalette.ColorRole.Text, QColor("#eeeeee"))
+    application.setPalette(palette)
+    dialog = TechnicalDetailsDialog("수정 제안 설명", "글자 크기 18pt → 28pt")
+    try:
+        dialog.show()
+        application.processEvents()
+        viewport = dialog.evidence.viewport()
+        image = viewport.grab().toImage()
+        pixel = image.pixelColor(8, image.height() - 8)
+        assert pixel.red() > 240 and pixel.green() > 240 and pixel.blue() > 240
+        assert dialog.evidence.palette().color(QPalette.ColorRole.Text).lightness() < 100
+    finally:
+        dialog.close()
+        application.setPalette(original)

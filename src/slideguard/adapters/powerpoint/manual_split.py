@@ -86,7 +86,16 @@ def _bullet_number(shape, paragraph: int) -> int | None:
     return None
 
 
-def split_slide(presentation, slide_number: int, shape_id: int, source_text: str, index: int, backup: str):
+def split_slide(
+    presentation,
+    slide_number: int,
+    shape_id: int,
+    source_text: str,
+    index: int,
+    backup: str,
+    *,
+    validator=None,
+):
     """presentation(COM)에서 slide_number 슬라이드를 index번(0부터) 문단 앞에서 나눈다.
 
     성공하면 SplitRecord를 돌려준다. 실패하면 문서를 원래대로 두고 ManualSplitUnavailable.
@@ -105,9 +114,10 @@ def split_slide(presentation, slide_number: int, shape_id: int, source_text: str
             "검사한 뒤 본문 글자가 바뀌었습니다. 저장해서 다시 검사한 뒤 나눠 주세요."
         )
     cut = split_offsets(text, index)  # 뒤 쪽 첫 문단이 시작하는 위치
-    head = text[: cut - 1]  # 앞 쪽에 남길 글 (사이의 문단 구분 \r은 뺀다)
+    head_end = cut - 1 if text[cut - 1] == "\r" else cut
+    head = text[:head_end]  # 문장 사이 공백·문장부호는 그대로 보존한다.
     tail = text[cut:]  # 뒤 쪽에 남길 글
-    number = _bullet_number(body, index + 1)
+    number = _bullet_number(body, index + 1) if "\r" in text else None
 
     # 1) 되돌리기용 사본 (사용자 파일은 저장하지 않는다)
     try:
@@ -116,6 +126,9 @@ def split_slide(presentation, slide_number: int, shape_id: int, source_text: str
         raise ManualSplitUnavailable(
             f"되돌리기용 사본을 만들지 못해 나누지 않았습니다: {type(error).__name__}"
         ) from error
+
+    if validator is not None:
+        validator(backup, slide_number, shape_id, source_text, index)
 
     # 2) 복제 → 바로 뒤에 같은 슬라이드
     copy = original.Duplicate().Item(1)
@@ -126,7 +139,7 @@ def split_slide(presentation, slide_number: int, shape_id: int, source_text: str
 
         # 3) 앞 쪽: index번 문단부터 끝까지 지우기 (그 앞의 문단 구분 \r 포함)
         total = _u16(text)
-        start = _u16(text[: cut - 1])  # 지우기 시작할 위치 바로 앞까지의 길이
+        start = _u16(text[:head_end])
         body.TextFrame.TextRange.Characters(start + 1, total - start).Delete()
 
         # 4) 뒤 쪽: index번 문단 앞까지 지우기
@@ -216,11 +229,59 @@ def _save_with_hint(document, path: str, changed_ids) -> None:
         pass  # 지문을 못 읽어도 '다음 판' 알림은 그대로 남는다
 
 
+def _validate_split_copy(backup, slide, shape_id, source_text, index):
+    """Render/check a private candidate before the open document is changed."""
+    from pathlib import Path
+
+    from slideguard.bootstrap import build_powerpoint_reader
+    from slideguard.checks.layout import LayoutRule
+    from slideguard.checks.readability import ReadabilityRule
+    from slideguard.domain.policy import AnalysisPolicy
+    from slideguard.ui.preview import render_slide_previews
+
+    from .patcher import ComDocumentSession
+
+    with tempfile.TemporaryDirectory(prefix="slideguard-split-check-") as temporary:
+        path = Path(temporary) / "candidate.pptx"
+        shutil.copy2(backup, path)
+        with ComDocumentSession(str(path)) as document:
+            split_slide(
+                document._pres, slide, shape_id, source_text, index, str(Path(temporary) / "backup.pptx")
+            )
+            document.save()
+        pages = (slide, slide + 1)
+        images = render_slide_previews(path, pages)
+        if set(images) != set(pages) or not all(images.values()):
+            raise ManualSplitUnavailable("앞뒤 슬라이드를 모두 렌더링하지 못해 원본은 나누지 않았습니다.")
+        snapshot = build_powerpoint_reader(render=True).read_incremental(path, slide_numbers=pages)
+        policy = AnalysisPolicy(slides=pages)
+        findings = LayoutRule().evaluate(snapshot, policy) + ReadabilityRule().evaluate(snapshot, policy)
+        failures = [
+            f
+            for f in findings
+            if f.shape_key.split(":")[1] == str(shape_id)
+            and (
+                f.rule_id in ("layout.overflow", "layout.overlap")
+                or f.rule_id == "layout.margin"
+                and f.severity == "warning"
+                or f.rule_id.startswith(("readability.line_collision", "readability.word_wrap."))
+            )
+        ]
+        if failures:
+            raise ManualSplitUnavailable(
+                "나눈 결과에서 배치 문제가 남아 원본은 바꾸지 않았습니다: "
+                + "; ".join(dict.fromkeys(f.message for f in failures))
+            )
+
+
 class SlideSplitter:
     """수동 쪽 나누기 실행기. 마지막으로 나눈 기록 하나만 기억해서 되돌리기를 제공한다."""
 
-    def __init__(self, session_factory: Callable[[str], AbstractContextManager] | None = None):
+    def __init__(
+        self, session_factory: Callable[[str], AbstractContextManager] | None = None, *, validator=None
+    ):
         self.session_factory = session_factory or OpenDocumentSession
+        self.validator = validator or (_validate_split_copy if session_factory is None else None)
         self.last: SplitRecord | None = None
         self._folder: str | None = None
 
@@ -230,7 +291,22 @@ class SlideSplitter:
         extension = os.path.splitext(path)[1] or ".pptx"
         backup = os.path.join(self._folder, f"before-split{extension}")
         try:
+            if self.validator is not None:
+                from .incremental import slide_fingerprints
+
+                probe_source = os.path.join(self._folder, f"preflight-source{extension}")
+                current_source = os.path.join(self._folder, f"preflight-current{extension}")
+                # No live COM object survives the independent rendering sessions.
+                with self.session_factory(path) as document:
+                    document._pres.SaveCopyAs(probe_source)
+                self.validator(probe_source, slide, shape_id, source_text, index)
             with self.session_factory(path) as document:
+                if self.validator is not None:
+                    document._pres.SaveCopyAs(current_source)
+                    if slide_fingerprints(probe_source) != slide_fingerprints(current_source):
+                        raise ManualSplitUnavailable(
+                            "검증하는 동안 문서가 바뀌었습니다. 원본은 나누지 않았습니다. 저장 후 다시 시도해 주세요."
+                        )
                 record = split_slide(document._pres, slide, shape_id, source_text, index, backup)
                 # 바로 저장 → 재검사가 돌아서 렌즈(배지)가 나눈 결과로 다시 나타난다.
                 # 되돌리기용 사본은 따로 있으므로 '나누기 되돌리기'는 저장 뒤에도 된다.

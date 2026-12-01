@@ -10,12 +10,13 @@ from dataclasses import asdict, dataclass
 from functools import lru_cache
 from hashlib import sha256
 
-from slideguard.domain.policy import TITLE_PLACEHOLDERS, Strength, slide_scale
+from slideguard.domain.policy import TITLE_PLACEHOLDERS, Strength
+from slideguard.planning.text_segments import sentence_groups
 
 FOOTERS = frozenset({13, 15, 16})
 MAX_PAGES = 20
 MAX_UNITS = 256
-VERSION = 1
+VERSION = 2
 
 
 class SplitUnavailable(ValueError):
@@ -60,6 +61,9 @@ class SplitDraft:
     gap: float
     source_text: tuple[tuple[int, str], ...]
     once_ids: tuple[int, ...] = ()
+    layout_mode: str = "reflow"
+    char_limit: int = 0
+    line_limit: int = 0
 
     def payload(self):
         data = asdict(self)
@@ -120,6 +124,17 @@ def _heading(fragment, props, default_size):
 
 def _units(shape, default_size):
     paragraphs = _paragraphs(shape)
+    if len(paragraphs) == 1 and not paragraphs[0][1].get("bullet") and len(shape.text) >= 100:
+        fragment, _props = paragraphs[0]
+        segments = sentence_groups(fragment.text)
+        if len(segments) >= 2:
+            return [
+                Unit(
+                    f"{shape.shape_id}:sentence:{i}",
+                    (Fragment(shape.shape_id, s.start, s.end, s.text, properties=fragment.properties),),
+                )
+                for i, s in enumerate(segments)
+            ]
     groups, current = [], []
     section = False
     root_indent = 1
@@ -223,7 +238,62 @@ def build_draft(deck, findings, policy, slide):
         for b in bodies[index + 1 :]:
             if min(a.box.y + a.box.height, b.box.y + b.box.height) - max(a.box.y, b.box.y) > 2:
                 raise SplitUnavailable("다단 또는 서로 겹친 본문의 읽기 순서를 확인할 수 없습니다.")
-    default_size = policy.font_limits.recommended_pt * slide_scale(deck.height_pt)
+    default_size = policy.slide_font_limits(deck.width_pt, deck.height_pt)[0].recommended_pt
+    # A single ordinary paragraph can keep its complete existing slide design.
+    # The body stays one text frame on each duplicated page; pictures and panels
+    # are explicit context repeats, never re-created on a blank slide.
+    if len(bodies) == 1 and bodies[0].supported and not re.search(r"[=∑∫√]", bodies[0].text):
+        body = bodies[0]
+        paragraphs = _paragraphs(body)
+        if len(paragraphs) == 1 and not paragraphs[0][1].get("bullet"):
+            units = _units(body, default_size)
+            if 2 <= len(units) <= MAX_UNITS:
+                from slideguard.checks.layout import _INVISIBLE, _counts_for_density, _line_count
+
+                context = [
+                    s
+                    for s in deck.shapes
+                    if s.slide_number == slide
+                    and s.shape_id != body.shape_id
+                    and (s.locator is None or s.locator.kind == "shape" and len(s.locator.shape_path) == 1)
+                ]
+                counted = [
+                    s
+                    for s in context
+                    if s.effective_visible is not False and _counts_for_density(s, deck.height_pt)
+                ]
+                bottom = min(body.box.y + body.box.height, deck.height_pt * (1 - policy.margin_ratio))
+                if bottom <= body.box.y + default_size * 1.5:
+                    raise SplitUnavailable(
+                        "원래 본문 영역이 너무 낮아 권장 크기의 문장을 배치할 수 없습니다. 글상자 높이를 먼저 늘려 주세요."
+                    )
+                return SplitDraft(
+                    slide,
+                    body.shape_id,
+                    tuple(sorted(title_ids)),
+                    tuple(sorted(s.shape_id for s in context)),
+                    tuple(units),
+                    round(default_size, 2),
+                    policy.fix.line_spacing or 1.2,
+                    policy.margin_ratio,
+                    body.box.y,
+                    bottom,
+                    body.box.width,
+                    body.box.x,
+                    0,
+                    ((body.shape_id, canonical_text(body.text)),),
+                    layout_mode="preserve",
+                    char_limit=max(
+                        1,
+                        policy.density_limits.max_chars
+                        - sum(len("".join(s.text.translate(_INVISIBLE).split())) for s in counted),
+                    ),
+                    line_limit=max(
+                        1,
+                        policy.density_limits.max_lines
+                        - sum(_line_count(s)[0] for s in counted if s.text.strip()),
+                    ),
+                )
     units = []
     atomic = set()
     for shape in bodies:

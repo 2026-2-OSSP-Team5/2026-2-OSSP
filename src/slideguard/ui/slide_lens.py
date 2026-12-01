@@ -23,9 +23,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSizeF, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QPointF, QRect, QRectF, QSignalBlocker, QSizeF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen, QRegion
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QScrollBar, QWidget
 
 from slideguard.domain.models import AnalysisReport, Box, ChangeProposal, Finding
 from slideguard.planning.bindings import is_recommended
@@ -246,9 +246,9 @@ def build_marks(
             )
             unavailable_reason = (
                 "검증된 자동 분할안이 있습니다(상단 패널에서 새 사본으로 적용). "
-                "아래 ‘쪽 나누기’로 나눌 문단을 직접 고를 수도 있습니다."
+                "아래 ‘쪽 나누기’로 나눌 문단·문장 묶음을 직접 고를 수도 있습니다."
                 if has_split
-                else "아래 ‘쪽 나누기’로 나눌 문단을 골라 이 슬라이드를 두 쪽으로 나눌 수 있습니다. "
+                else "아래 ‘쪽 나누기’로 나눌 문단·문장 묶음을 골라 이 슬라이드를 두 쪽으로 나눌 수 있습니다. "
                 "제목·그림은 두 쪽에 그대로 남습니다."
             )
         active = [item for item in proposals.get(key, []) if item.id in applied or item.id in selected]
@@ -545,6 +545,10 @@ def metric_text(finding: Finding) -> tuple[str, str]:
         return value, (f"여백 {expected:g}pt 이상" if limit else "")
     if rule == "layout.overlap":
         return "겹침", ""
+    if rule.startswith("readability.word_wrap."):
+        return "단어 분리", "단어 끝이 다음 줄에 남음"
+    if rule == "readability.line_collision":
+        return f"줄 시작 간격 {measured:g}pt", "같은 상자 안의 줄 겹침 확인"
     if rule == "group.alignment":
         return "위치 다름", "선택한 기준 위치"
     if rule == "layout.line_length" and number:
@@ -1114,6 +1118,16 @@ class BadgeHandle(QWidget):
         self.variant = "minimum"
         self.scope = "local"
         self._scroll = 0.0
+        self.scroll_bar = QScrollBar(Qt.Orientation.Vertical, self)
+        self.scroll_bar.setStyleSheet("""
+            QScrollBar:vertical { background:#252a34; width:12px; margin:0; }
+            QScrollBar::handle:vertical { background:#a4b0c4; min-height:24px; border-radius:4px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:#252a34; }
+        """)
+        self.scroll_bar.valueChanged.connect(self._scroll_changed)
+        self.scroll_bar.sliderPressed.connect(lambda: self._collapse_timer.stop())
+        self.scroll_bar.hide()
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setAccessibleName("문제 라벨 · 마우스를 올려 설명 확인 · 위쪽을 끌어서 이동")
         self._collapse_timer = QTimer(self)
@@ -1180,7 +1194,7 @@ class BadgeHandle(QWidget):
             self.update()
 
     def collapse(self):
-        if self.expanded and not self.busy:
+        if self.expanded and not self.busy and not self.scroll_bar.isSliderDown():
             self.expanded = False
             self._hover_row = -1
             self._apply_geometry()
@@ -1200,7 +1214,7 @@ class BadgeHandle(QWidget):
         small = QFont(font)
         small.setPointSizeF(9.0)
         width = max(float(self.anchor.width()), CARD_WIDTH)
-        inner = width - 24
+        inner = width - 40
         y = BADGE_HEIGHT + 8.0
         variant_tabs = []
         for index, (value, label) in enumerate((("minimum", "최소 수정"), ("recommended", "권장 수정"))):
@@ -1221,13 +1235,13 @@ class BadgeHandle(QWidget):
         )
         message = None
         if message_text:
-            lines = min(6, max(1, _wrapped_lines(message_text, font, inner)))
+            lines = max(1, _wrapped_lines(message_text, font, inner))
             message = QRectF(12, y, inner, lines * QFontMetricsF(font).lineSpacing())
             y = message.bottom() + 8
         rows = []
         options = self.visible_options()
         for _option in options:
-            rows.append(QRectF(6, y, width - 12, ROW_HEIGHT))
+            rows.append(QRectF(6, y, width - 28, ROW_HEIGHT))
             y += ROW_HEIGHT
         empty = None
         empty_text = ""
@@ -1244,13 +1258,16 @@ class BadgeHandle(QWidget):
         # 정보 밀도 배지에만: 사용자가 나눌 위치를 골라 두 쪽으로 나누는 버튼
         split_action = None
         if self.mark is not None and is_density_key(self.mark.key):
-            split_action = QRectF(8, y + 6, width - 16, 30)
+            split_action = QRectF(8, y + 6, width - 32, 30)
             y = split_action.bottom()
-        group_action = QRectF(8, y + 6, width - 16, 28)
+        group_action = QRectF(8, y + 6, width - 32, 28)
         y = group_action.bottom() + 4
         note = None
         if self.busy or self.note:
-            note = QRectF(12, y + 2, inner, QFontMetricsF(small).lineSpacing() * 2)
+            note_text = "PowerPoint에 적용하는 중…" if self.busy else self.note
+            note = QRectF(
+                12, y + 2, inner, QFontMetricsF(small).lineSpacing() * _wrapped_lines(note_text, small, inner)
+            )
             y = note.bottom()
         hint = None
         hint_text = "라벨 위쪽을 끌어서 이동할 수 있습니다."
@@ -1274,7 +1291,7 @@ class BadgeHandle(QWidget):
         return {
             "size": QSizeF(width, height),
             "max_scroll": max_scroll,
-            "body_clip": QRectF(0, body_top, width, height - body_top - 4),
+            "body_clip": QRectF(0, body_top, width - 16, height - body_top - 4),
             "message": message,
             "message_text": message_text,
             "options": options,
@@ -1296,6 +1313,7 @@ class BadgeHandle(QWidget):
         if self.anchor.isEmpty():
             return
         if not self.expanded:
+            self.scroll_bar.hide()
             self.setGeometry(self.anchor)
             self._apply_exclusions()
             return
@@ -1313,6 +1331,7 @@ class BadgeHandle(QWidget):
             if rect.left() < area.left():
                 rect.moveLeft(area.left())
         self.setGeometry(rect)
+        self._sync_scroll_bar(self._layout())
         self._apply_exclusions()
         # 펼친 카드는 다른 배지 창보다 앞으로 (옆 배지가 체크 항목을 덮어 누를 수 없던 문제)
         self.raise_()
@@ -1426,13 +1445,29 @@ class BadgeHandle(QWidget):
     def wheelEvent(self, event):
         if self.expanded:
             layout = self._layout()
-            self._scroll = min(
-                layout["max_scroll"], max(0.0, self._scroll - event.angleDelta().y() / 120 * ROW_HEIGHT * 2)
-            )
+            delta = event.pixelDelta().y() or event.angleDelta().y() / 120 * ROW_HEIGHT * 2
+            self._scroll = min(layout["max_scroll"], max(0.0, self._scroll - delta))
+            self._sync_scroll_bar(self._layout())
             self.update()
             event.accept()
             return
         super().wheelEvent(event)
+
+    def _scroll_changed(self, value):
+        self._collapse_timer.stop()
+        self._scroll = float(value)
+        self.update()
+
+    def _sync_scroll_bar(self, layout):
+        clip = layout["body_clip"]
+        with QSignalBlocker(self.scroll_bar):
+            self.scroll_bar.setRange(0, int(layout["max_scroll"] + 0.999))
+            self.scroll_bar.setPageStep(max(1, int(clip.height())))
+            self.scroll_bar.setValue(int(self._scroll))
+        self.scroll_bar.setGeometry(
+            int(layout["size"].width()) - 15, int(clip.top()), 12, max(1, int(clip.height()))
+        )
+        self.scroll_bar.setVisible(self.expanded and layout["max_scroll"] > 0)
 
     # ------------------------------------------------------------ 그리기
     def paintEvent(self, _event):
@@ -1452,7 +1487,7 @@ class BadgeHandle(QWidget):
         accent = QColor(STYLE[self.mark.kind][1])
         path = QPainterPath()
         path.addRoundedRect(card, 8, 8)
-        painter.fillPath(path, QColor(18, 20, 26, 246))
+        painter.fillPath(path, QColor(18, 20, 26, 255))
         painter.setPen(QPen(accent, 1.2))
         painter.drawPath(path)
         _paint_badge(painter, badge, self.mark, font, framed=False)

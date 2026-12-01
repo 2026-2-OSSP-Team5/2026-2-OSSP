@@ -60,6 +60,7 @@ from PySide6.QtWidgets import (
 from slideguard.adapters import startup
 from slideguard.adapters.powerpoint.live_edit import LiveEditor, LiveEditUnavailable
 from slideguard.adapters.powerpoint.manual_split import SlideSplitter
+from slideguard.adapters.powerpoint.selection import reveal_object
 from slideguard.adapters.watching.paths import accepts_path, presentation_paths
 from slideguard.application.ports import FileRemoved
 from slideguard.bootstrap import (
@@ -99,7 +100,12 @@ from slideguard.planning.element_groups import (
 from slideguard.planning.manual_split import ManualSplitUnavailable, build_plan
 from slideguard.ui.analysis_tasks import SplitProposalWorker, progress_text
 from slideguard.ui.element_groups import ElementGroupsDialog
-from slideguard.ui.finding_details import FindingDetailsDialog, TechnicalDetailsDialog, describe_finding
+from slideguard.ui.finding_details import (
+    FindingDetailsDialog,
+    TechnicalDetailsDialog,
+    describe_finding,
+    inline_fix_guidance,
+)
 from slideguard.ui.object_locks import ObjectLocksEditor
 from slideguard.ui.preview import render_slide_previews
 from slideguard.ui.slide_lens import InputActivity, SlideLens, SlideView, SlideViewProbe, build_marks
@@ -1076,6 +1082,12 @@ class OverlayWidget(QWidget):
         evidence_scroll.setFrameShape(QFrame.Shape.NoFrame)
         evidence_scroll.setMinimumSize(0, 0)
         evidence_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        evidence_scroll.setStyleSheet("""
+            QScrollBar:vertical { background:#e8edf5; width:10px; margin:0; }
+            QScrollBar::handle:vertical { background:#8fa1b9; min-height:24px; border-radius:4px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:#e8edf5; }
+        """)
         evidence_scroll.setWidget(detail_content)
         self.detail_evidence.setStyleSheet("background: #fbfcfe;")
         detail_layout.addWidget(evidence_scroll, 1)
@@ -1084,7 +1096,8 @@ class OverlayWidget(QWidget):
         self.location_label.hide()
         detail_layout.addWidget(self.location_label)
         finding_actions = QHBoxLayout()
-        self.locate_button = QPushButton("위치 보기")
+        self.locate_button = QPushButton("문제 위치 표시")
+        self.locate_button.setToolTip("PowerPoint에서 문제 객체를 선택하고 해당 영역을 강조합니다.")
         self.locate_button.clicked.connect(lambda: self.locate_requested.emit(self._finding))
         self.locate_button.setEnabled(False)
         finding_actions.addWidget(self.locate_button)
@@ -1092,10 +1105,6 @@ class OverlayWidget(QWidget):
         self.lock_button.clicked.connect(lambda: self.lock_requested.emit(self._finding.shape_key))
         self.lock_button.setEnabled(False)
         finding_actions.addWidget(self.lock_button)
-        self.view_fixes_button = QPushButton("수정안 보기")
-        self.view_fixes_button.setEnabled(False)
-        self.view_fixes_button.clicked.connect(lambda: self.fixes_requested.emit(self._finding))
-        finding_actions.addWidget(self.view_fixes_button)
         detail_layout.addLayout(finding_actions)
         body.addWidget(detail, 7)
 
@@ -1502,7 +1511,9 @@ class OverlayWidget(QWidget):
         self._report_stale = False
         self.set_analysis_busy(False)
         count = len(report.findings)
-        rows = grouped_findings(report)
+        rows = sorted(
+            grouped_findings(report), key=lambda row: min(_slide_number(f.shape_key) for f in row[2])
+        )
         self.status_label.setText(f"검사 완료 · {count}건 · {len(rows)}개 항목")
         self.manual_button.setEnabled(True)
         proposal_count = len(report.proposals)
@@ -1603,6 +1614,25 @@ class OverlayWidget(QWidget):
                 self.proposal_text.text() + "\n분할하지 않은 이유: " + friendly_reason(split_note)
             )
         self.proposal_text.setToolTip(self.proposal_text.text())
+        if not group:
+            note = self._report.proposal_notes.get(finding.id) or self._skip_reasons.get(finding.id, "")
+            can_split = (
+                finding.rule_id in ("typography", "layout.density")
+                and not self._report_stale
+                and not self._analysis_busy
+                and not self._apply_busy
+                and not any(p.property == "slide.split" for p in matching)
+            )
+            self.detail_evidence.setText(
+                explanation.html(compact=True)
+                + inline_fix_guidance(
+                    [proposal_change_text(p) for p in matching],
+                    note=friendly_reason(note) if note else "",
+                    can_split=can_split,
+                    busy=self._split_busy,
+                    split_plan=next((p.payload for p in matching if p.property == "slide.split"), None),
+                )
+            )
         if finding_location_box(self._report, finding) is None:
             self.location_label.setText("행을 클릭하면 PowerPoint에서 해당 슬라이드로 이동합니다.")
         else:
@@ -1611,6 +1641,9 @@ class OverlayWidget(QWidget):
         self.preview_state_changed.emit()
 
     def _show_measurement_details(self, link):
+        if link == "prepare-split" and self._finding is not None:
+            self.fixes_requested.emit(self._finding)
+            return
         if link == "element-group" and self._finding is not None:
             self.group_selected_requested.emit(self._finding.shape_key)
             return
@@ -1917,7 +1950,6 @@ class OverlayWidget(QWidget):
         ready = self._report is not None and not (
             self._analysis_busy or self._apply_busy or self._report_stale or self._split_busy
         )
-        self.view_fixes_button.setEnabled(ready and self._finding is not None)
         self.groups_button.setEnabled(ready)
         for severity, button in (
             ("warning", self.select_warning_button),
@@ -2356,7 +2388,8 @@ class FindingOutline(QWidget):
 
     def paintEvent(self, _event):
         painter = QPainter(self)
-        painter.setPen(QPen(QColor("#d92d20"), 3))
+        painter.setBrush(QColor(36, 104, 216, 28))
+        painter.setPen(QPen(QColor("#155eef"), 4))
         painter.drawRect(self.rect().adjusted(2, 2, -3, -3))
 
 
@@ -2380,6 +2413,7 @@ class OverlayController(QObject):
         preview_renderer=render_slide_previews,
         copy_inspector=inspect_saved_copy,
         outline_locator=None,
+        object_revealer=reveal_object,
         slide_navigator=None,
         slide_view_reader=None,
         live_editor=None,
@@ -2392,6 +2426,7 @@ class OverlayController(QObject):
         self._settings_suspended_for: int | None = None
         self.outline = FindingOutline()
         self.outline_locator = outline_locator or _powerpoint_finding_rect
+        self.object_revealer = object_revealer
         self.slide_navigator = slide_navigator or _navigate_powerpoint_slide
         self._highlight: tuple[Path, int, Box] | None = None
         # 슬라이드 렌즈: 지금 보이는 슬라이드 위에 검사 결과 배지·변경 표시를 겹쳐 그림
@@ -2641,14 +2676,34 @@ class OverlayController(QObject):
             self.overlay.location_label.setText(
                 "이 객체의 슬라이드 위치를 확인할 수 없습니다. 다시 검사해 주세요."
             )
+            QMessageBox.information(
+                self.overlay,
+                "위치 표시 불가",
+                "문제 영역의 좌표를 확인하지 못했습니다. 저장 후 다시 검사해 주세요.",
+            )
             return
         path = Path(report.deck.source_path)
+        selected = False
+        reason = ""
+        if finding.rule_id != "layout.density":
+            shape_id = finding.shape_key.split(":")[1].split("/")[0]
+            if shape_id.isdigit():
+                try:
+                    self.object_revealer(path, f"{_slide_number(finding.shape_key)}:{shape_id}")
+                    selected = True
+                except Exception as error:
+                    reason = friendly_error(str(error))
         self._highlight = (path, _slide_number(finding.shape_key), box)
-        if self._show_outline(target, navigate=True):
+        if self._show_outline(target, navigate=True) or selected:
             self.overlay.set_collapsed(True)
         else:
             self._clear_highlight()
             self.overlay.location_label.setText("저장된 문서의 기본 편집 보기에서 위치를 표시할 수 있습니다.")
+            QMessageBox.information(
+                self.overlay,
+                "문제 위치를 표시하지 못했습니다",
+                reason or "PowerPoint의 기본 편집 화면에서 파일을 저장한 뒤 다시 검사해 주세요.",
+            )
 
     def _show_outline(self, target: PowerPointWindow, *, navigate: bool) -> bool:
         if self._highlight is None:
@@ -2719,7 +2774,7 @@ class OverlayController(QObject):
         if finding is None or report is None or self.overlay._report_stale or self._split_worker is not None:
             return
         if finding.rule_id not in ("typography", "layout.density"):
-            self.overlay.proposals_list.setFocus()
+            self.overlay._show_finding(self.overlay.findings_table.currentRow())
             return
         slide = _slide_number(finding.shape_key)
         policy = build_analysis_policy(Path(report.deck.source_path))
@@ -2729,6 +2784,7 @@ class OverlayController(QObject):
             return
         self.overlay._split_busy = True
         self.overlay._update_apply_button()
+        self.overlay._show_finding(self.overlay.findings_table.currentRow())
         self.overlay.progress_bar.setRange(0, 0)
         self.overlay.progress_bar.show()
         self.overlay.status_label.setText("분할 수정안 검증 중…")
@@ -2758,8 +2814,9 @@ class OverlayController(QObject):
             for pid in selected:
                 if pid in self.overlay.proposal_items:
                     self.overlay.proposal_items[pid].setSelected(True)
-        for row, finding in enumerate(report.findings):
-            if finding.id == finding_id:
+        for row in range(self.overlay.findings_table.rowCount()):
+            finding = self.overlay.findings_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+            if finding is not None and finding.id == finding_id:
                 self.overlay.findings_table.setCurrentCell(row, 0)
                 self.overlay._show_finding(row)
                 break
@@ -2767,6 +2824,9 @@ class OverlayController(QObject):
     def _on_fixes_failed(self, message):
         self.overlay.proposal_text.setText(friendly_error(message))
         self.overlay.status_label.setText("분할 수정안을 준비하지 못했습니다")
+        if self.overlay._report is not None and self.overlay._finding is not None:
+            self.overlay._report.proposal_notes[self.overlay._finding.id] = friendly_error(message)
+            self.overlay._show_finding(self.overlay.findings_table.currentRow())
 
     def _fixes_finished(self):
         worker = self._split_worker
@@ -2776,6 +2836,8 @@ class OverlayController(QObject):
         self.overlay._split_busy = False
         self.overlay.progress_bar.setVisible(self.overlay._analysis_busy)
         self.overlay._update_apply_button()
+        if self.overlay._report is not None:
+            self.overlay._show_finding(self.overlay.findings_table.currentRow())
 
     def _watch_event(self, event):
         if isinstance(event, FileRemoved):
@@ -3594,7 +3656,12 @@ class OverlayController(QObject):
         path = Path(report.deck.source_path)
         slide = _slide_number(key)
         try:
-            plan = build_plan(report.deck, slide, build_analysis_policy(path).density_limits)
+            policy = build_analysis_policy(path)
+            plan = build_plan(report.deck, slide, policy.density_limits)
+            if f"{plan.slide}:{plan.shape_id}" in policy.locked_shapes:
+                raise ManualSplitUnavailable(
+                    "이 본문 객체가 고정되어 있습니다. 객체 고정을 해제한 뒤 다시 나눠 주세요."
+                )
         except ManualSplitUnavailable as error:
             self.lens.set_note(key, str(error))
             return

@@ -14,6 +14,16 @@ DEFAULT_LINE_SPACING = 1.2
 LONG_PARAGRAPH_CHARS = 50
 EMPHASIS_SHARE = 0.8
 CAPITAL_SHARE = 0.9
+LINE_COLLISION_RATIO = 0.75  # conservative geometric warning, not a typography standard
+
+
+def broken_word_tail(source, boundary, tail):
+    if not re.fullmatch(r"[가-힣A-Za-z]{1,2}[.!?。！？,;:]?", tail):
+        return None
+    if boundary <= 0 or source[boundary - 1].isspace() or source[boundary - 1] in "-–—/":
+        return None
+    word = re.search(r"[가-힣A-Za-z]+$", source[:boundary])
+    return word[0] + tail if word and len(re.sub(r"\W", "", source)) >= 4 else None
 
 
 def _add(findings, shape, suffix, message, measured, expected, evidence, severity="review", box=None):
@@ -131,11 +141,14 @@ class ReadabilityRule:
     def _text(self, shape, goal, findings):
         is_title = shape.placeholder_type in TITLE_PLACEHOLDERS
         paragraphs = [s for s in shape.spans if s.kind == "paragraph" and s.text.strip()]
+        self._line_collisions(shape, findings)
         for paragraph in paragraphs:
             props = dict(paragraph.properties)
             size, spacing = props.get("Size"), props.get("SpaceWithin")
             lines = _paragraph_lines(shape, paragraph)
             multiline = len(lines) >= 2
+            if multiline:
+                self._word_tail(shape, paragraph, lines, findings)
             if multiline and size and spacing and spacing > 0 and props.get("LineRuleWithin") in (-1, 0):
                 multiple = spacing if props["LineRuleWithin"] == -1 else spacing / size
                 if multiple < goal - 0.02:
@@ -190,6 +203,66 @@ class ReadabilityRule:
                 "문장형 대소문자 권장",
                 "긴 영문은 대소문자를 구분하면 읽기 쉽습니다. 약어·코드는 제외해 판단하세요.",
             )
+
+    @staticmethod
+    def _word_tail(shape, paragraph, lines, findings):
+        previous, last = lines[-2:]
+        tail = last.text.strip()
+        if not re.fullmatch(r"[가-힣A-Za-z]{1,2}[.!?。！？,;:]?", tail):
+            return
+        source = paragraph.text
+        cursor, positions = 0, []
+        for line in lines:
+            piece = line.text.rstrip("\r\n\v")
+            position = source.find(piece, cursor)
+            if position < 0:
+                return
+            positions.append((position, position + len(piece)))
+            cursor = position + len(piece)
+        boundary = positions[-1][0]
+        word = broken_word_tail(source, boundary, tail)
+        if not word:
+            return
+        _add(
+            findings,
+            shape,
+            f"word_wrap.{paragraph.index}",
+            "단어 끝 한두 글자가 다음 줄에 홀로 남았습니다",
+            tail,
+            "단어 전체를 한 줄에 배치",
+            f"자동 줄바꿈으로 ‘{word}’가 나뉩니다. 직접 넣은 줄바꿈과 단어 사이 공백은 제외했습니다.",
+            box=last.box or paragraph.box,
+        )
+
+    @staticmethod
+    def _line_collisions(shape, findings):
+        lines = [s for s in shape.spans if s.kind == "line" and s.box and s.text.strip()]
+        sizes = [r.font_size_pt for r in shape.runs if r.font_size_pt and r.font_size_pt > 0]
+        for first, second in zip(lines, lines[1:], strict=False):
+            a, b = first.box, second.box
+            size = min(
+                dict(first.properties).get("Size", min(sizes, default=0)),
+                dict(second.properties).get("Size", min(sizes, default=0)),
+            )
+            advance = b.y - a.y
+            common_width = min(a.x + a.width, b.x + b.width) - max(a.x, b.x)
+            if size > 0 and 0 <= advance < size * LINE_COLLISION_RATIO and common_width > size:
+                from slideguard.domain.models import Box
+
+                box = Box(
+                    max(a.x, b.x), b.y, common_width, max(0.1, min(a.y + a.height, b.y + b.height) - b.y)
+                )
+                _add(
+                    findings,
+                    shape,
+                    "line_collision",
+                    "같은 글상자 안에서 줄이 겹칠 수 있습니다",
+                    round(advance, 2),
+                    round(size * LINE_COLLISION_RATIO, 2),
+                    "연속한 두 줄의 시작 간격이 글자 크기의 75%보다 작고 가로 영역이 겹칩니다. 글자 윤곽을 직접 비교한 결과는 아닙니다.",
+                    box=box,
+                )
+                return
 
     def _graphic(self, shape, policy, findings):
         props = dict(shape.properties)

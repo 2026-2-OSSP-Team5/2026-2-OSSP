@@ -10,7 +10,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
-CACHE_VERSION = "slide-measurements-4"
+CACHE_VERSION = "slide-measurements-6"
 
 
 def measurement_key(render, *, image_text=False):

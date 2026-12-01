@@ -42,6 +42,54 @@ def _number(value, unit=""):
     return f"{value:.2f}".rstrip("0").rstrip(".") + unit
 
 
+def inline_fix_guidance(changes=(), *, note="", can_split=False, busy=False, split_plan=None):
+    """Keep actionable changes and unavailable reasons beside the diagnosis."""
+    parts = []
+    if changes:
+        parts.append('<p style="margin:6px 0 2px"><b>적용 가능한 수정안</b></p>')
+        parts.extend(f'<p style="margin:0 0 2px">{escape(change)}</p>' for change in changes)
+        parts.append('<p style="margin:2px 0">수정 제안 목록에서 항목을 선택해 적용하세요.</p>')
+    else:
+        parts.append(
+            '<p style="margin:6px 0 2px">자동 수정안이 없습니다. 위 권장 방법을 따라 직접 조정해 주세요.</p>'
+        )
+    if note:
+        parts.append(f'<p style="margin:2px 0"><b>자동 수정 안내:</b> {escape(note)}</p>')
+    if split_plan:
+        parts.append(split_plan_html(split_plan))
+    if busy:
+        parts.append('<p style="margin:2px 0">본문 나누기 수정안을 검증하고 있습니다…</p>')
+    elif can_split:
+        parts.append(
+            '<p style="margin:2px 0"><a href="prepare-split" style="color:#1756b2">본문 나누기 수정안 만들기</a></p>'
+        )
+    return "".join(parts)
+
+
+def split_plan_html(payload):
+    if payload.get("layout_mode") != "preserve":
+        return ""
+    parts = [
+        "<p><b>유지되는 디자인</b><br>기존 슬라이드를 복제해 제목·배경·그림·표와 본문 위치를 유지합니다.</p>",
+        f"<p><b>배치 기준</b><br>본문 {_number(payload.get('font_pt'), 'pt')} 이상 · 줄 간격 {_number(payload.get('line_spacing'), '배')}</p>",
+        "<p><b>나눈 내용</b> · 문장 순서를 유지하고 인용·이어지는 설명은 함께 둡니다.</p>",
+    ]
+    begin = 0
+    measurements = payload.get("page_measurements", ())
+    for index, end in enumerate(payload.get("cuts", ())):
+        text = "".join(f["text"] for u in payload["units"][begin:end] for f in u["fragments"]).strip()
+        excerpt = text if len(text) <= 130 else text[:80] + " … " + text[-40:]
+        amount = measurements[index] if index < len(measurements) else {}
+        parts.append(
+            f"<p><b>나눈 {index + 1}쪽 · 본문 {amount.get('chars', '?')}자 · {amount.get('lines', '?')}줄</b><br>{escape(excerpt)}</p>"
+        )
+        begin = end
+    parts.append(
+        "<p>원문 보존·넘침·겹침 검증을 통과했습니다. 앞뒤 내용을 읽고 의미 흐름을 확인한 뒤 적용해 주세요.</p>"
+    )
+    return "".join(parts)
+
+
 def _millimeters(value):
     return _number(value * 25.4 / 72, "mm") if isinstance(value, (int, float)) else "확인하지 못함"
 
@@ -179,6 +227,20 @@ def describe_finding(finding):
         )
     if rule.startswith("readability."):
         subtype = rule.split(".")[1]
+        if subtype == "word_wrap":
+            return FindingExplanation(
+                "단어 끝이 다음 줄에 홀로 남았습니다",
+                f"‘{current}’ 부분만 다음 줄로 내려가 단어를 끊어 읽게 됩니다.",
+                (),
+                "글상자 폭을 조금 넓히거나 해당 단어 앞에서 줄을 바꿔 보세요. 짧은 제목은 단어 전체가 같은 줄에 오도록 조정해 주세요.",
+            )
+        if subtype == "line_collision":
+            return FindingExplanation(
+                "같은 글상자 안에서 글자가 겹칠 수 있습니다",
+                "위아래 줄이 글자 크기에 비해 지나치게 가까이 놓여 있습니다. 실제 글자 모양이 겹치는지 확인해 주세요.",
+                _pair(current, target, "pt", "두 줄의 시작 간격", "충돌 검토 기준"),
+                "고정된 줄 간격을 해제하고 1.2배 이상으로 늘려 보세요. 글상자 높이도 함께 확보해야 합니다.",
+            )
         if subtype in ("graphic_contrast", "chart_contrast"):
             return FindingExplanation(
                 "선이나 그래프가 배경과 잘 구분되지 않습니다",
@@ -252,6 +314,15 @@ def describe_finding(finding):
 class TechnicalDetailsDialog(QDialog):
     def __init__(self, title, content, parent=None):
         super().__init__(parent)
+        self.setStyleSheet("""
+            QDialog { background: #ffffff; color: #202938; }
+            QLabel { color: #202938; background: transparent; }
+            QPlainTextEdit { background: #ffffff; color: #202938;
+                border: 1px solid #d7dee8; selection-background-color: #dceaff;
+                selection-color: #174f9c; }
+            QPushButton { background: #ffffff; color: #202938;
+                border: 1px solid #d7dee8; padding: 6px; }
+        """)
         self.setWindowTitle("SlideGuard · 상세 정보")
         self.resize(620, 360)
         layout = QVBoxLayout(self)

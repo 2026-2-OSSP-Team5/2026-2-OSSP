@@ -68,6 +68,18 @@ def test_paragraph_and_nested_list_units_preserve_original_order():
     assert draft.payload() == build_draft(deck, _findings(), AnalysisPolicy(), 2).payload()
 
 
+def test_long_single_paragraph_preserves_template_and_sentence_ranges():
+    text = "산업의 성장으로 일하는 방식과 사회의 모습이 달라졌다. 따라서 이 변화를 살펴보아야 한다. 새로운 기술이 도입되면서 사람들은 새로운 환경에 적응하기 시작했다. 사람들은 서로 협력하여 더 나은 작업 환경과 제도를 만들어 나갔다."
+    draft = build_draft(_deck([(text, {})], picture=True), _findings(), AnalysisPolicy(), 2)
+    assert draft.layout_mode == "preserve"
+    assert (draft.left, draft.width, draft.body_top) == (50, 800, 100)
+    assert 4 in draft.repeated_ids
+    assert "따라서" in draft.units[0].fragments[0].text
+    assert "".join(f.text for u in draft.units for f in u.fragments) == text
+    payload = draft.payload() | {"cuts": [1, len(draft.units)]}
+    verify_manifest(payload)
+
+
 def test_subheading_and_following_section_are_indivisible():
     deck = _deck(
         [

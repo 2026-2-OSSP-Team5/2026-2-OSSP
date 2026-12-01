@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QStyle,
     QStyleOptionButton,
@@ -47,8 +48,13 @@ from slideguard.bootstrap import (
     report_database_path,
 )
 from slideguard.ui.analysis_tasks import SplitProposalWorker, progress_text
-from slideguard.ui.finding_details import FindingDetailsDialog, TechnicalDetailsDialog, describe_finding
-from slideguard.ui.user_text import friendly_error, readability_label
+from slideguard.ui.finding_details import (
+    FindingDetailsDialog,
+    TechnicalDetailsDialog,
+    describe_finding,
+    inline_fix_guidance,
+)
+from slideguard.ui.user_text import friendly_error, friendly_reason, readability_label
 
 LOGGER = logging.getLogger("slideguard.desktop")
 
@@ -601,11 +607,12 @@ class MainWindow(QMainWindow):
         self.detail_reason.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self.detail_reason.linkActivated.connect(self.show_measurement_details)
         detail_layout.addWidget(self.detail_reason)
-        self.view_fixes_button = QPushButton("이 위치의 수정안 보기")
-        self.view_fixes_button.setEnabled(False)
-        self.view_fixes_button.clicked.connect(self.request_fixes)
-        detail_layout.addWidget(self.view_fixes_button)
-        findings_layout.addWidget(detail, 2)
+        detail_scroll = QScrollArea()
+        detail_scroll.setWidgetResizable(True)
+        detail_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        detail_scroll.setWidget(detail)
+        findings_layout.addWidget(detail_scroll, 2)
         self.report_tabs.addTab(self._build_proposals_page(), "수정안 (0)")
         return page
 
@@ -1148,7 +1155,7 @@ class MainWindow(QMainWindow):
         if limitations:
             self.result_label.setText(self.result_label.text() + "\n측정 한계: " + " / ".join(limitations))
 
-        for row, finding in enumerate(report.findings):
+        for row, finding in enumerate(sorted(report.findings, key=lambda f: int(f.shape_key.split(":")[0]))):
             values = [
                 _slide_number(finding.shape_key),
                 _rule_name(finding.rule_id),
@@ -1193,8 +1200,34 @@ class MainWindow(QMainWindow):
         self.detail_values.setText(
             "\n".join(f"{label}   {value}" for label, value in explanation.measurements)
         )
-        self.detail_reason.setText(explanation.html(measurements=False))
-        self.view_fixes_button.setEnabled(not self.viewing_history and self._split_worker is None)
+        from slideguard.ui.overlay import proposal_change_text
+
+        report = self.current_report
+        matching = (
+            [
+                p
+                for p in report.proposals
+                if p.finding_id == finding.id
+                or p.property == "slide.split"
+                and p.shape_key.split(":")[0] == finding.shape_key.split(":")[0]
+                and finding.rule_id in ("typography", "layout.density")
+            ]
+            if report
+            else []
+        )
+        note = report.proposal_notes.get(finding.id, "") if report else ""
+        self.detail_reason.setText(
+            explanation.html(measurements=False)
+            + inline_fix_guidance(
+                [proposal_change_text(p) for p in matching],
+                note=friendly_reason(note) if note else "",
+                can_split=not self.viewing_history
+                and finding.rule_id in ("typography", "layout.density")
+                and not any(p.property == "slide.split" for p in matching),
+                busy=self._split_worker is not None,
+                split_plan=next((p.payload for p in matching if p.property == "slide.split"), None),
+            )
+        )
 
     def show_analysis_progress(self, progress):
         if self.selected_file != progress.source_path:
@@ -1214,12 +1247,16 @@ class MainWindow(QMainWindow):
             self.report_tabs.setCurrentIndex(1)
             return
         policy = build_analysis_policy(Path(report.deck.source_path))
-        self.view_fixes_button.setEnabled(False)
-        self.view_fixes_button.setText("분할 수정안 검증 중…")
         worker = SplitProposalWorker(report, policy, _slide_number(finding.shape_key), self)
         self._split_worker = worker
+        self.show_finding_details(self.result_table.currentRow())
         worker.completed.connect(self._show_requested_fixes)
-        worker.failed.connect(lambda message: self.statusBar().showMessage(friendly_error(message)))
+
+        def failed(message):
+            report.proposal_notes[finding.id] = friendly_error(message)
+            self.statusBar().showMessage(friendly_error(message))
+
+        worker.failed.connect(failed)
         worker.finished.connect(self._requested_fixes_finished)
         worker.start()
 
@@ -1234,7 +1271,7 @@ class MainWindow(QMainWindow):
             return
         self.current_report = report
         self._show_proposals(report)
-        self.report_tabs.setCurrentIndex(1)
+        self.show_finding_details(self.result_table.currentRow())
         notes = list(dict.fromkeys(report.proposal_notes.values()))
         if notes:
             self.proposal_summary.setText(self.proposal_summary.text() + "\n" + "\n".join(notes))
@@ -1244,10 +1281,13 @@ class MainWindow(QMainWindow):
         self._split_worker = None
         if worker is not None:
             worker.deleteLater()
-        self.view_fixes_button.setText("이 위치의 수정안 보기")
-        self.view_fixes_button.setEnabled(self.current_report is not None and not self.viewing_history)
+        if self.current_report is not None:
+            self.show_finding_details(self.result_table.currentRow())
 
     def show_measurement_details(self, link):
+        if link == "prepare-split":
+            self.request_fixes()
+            return
         item = self.result_table.item(self.result_table.currentRow(), 0)
         if link != "measurement-details" or item is None:
             return

@@ -82,7 +82,8 @@ def test_toolbar_progress_drag_and_fixes_are_explicit(tmp_path):
         widget.show_report(_proposal_report(tmp_path / "deck.pptx", "hash"))
         app.processEvents()
         assert calls == []
-        widget.view_fixes_button.click()
+        assert "10pt → 14pt" in widget.detail_evidence.text()
+        widget.detail_evidence.linkActivated.emit("prepare-split")
         assert calls == [widget._finding]
         assert widget.height() <= PANEL_HEIGHT
         widget._move_panel(QPoint(50, 240))

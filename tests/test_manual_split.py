@@ -59,6 +59,34 @@ def test_single_paragraph_cannot_be_split():
         build_plan(_deck("한 문단뿐인 긴 글"), 1, LIMITS)
 
 
+def test_single_paragraph_with_sentences_has_lossless_candidates():
+    text = "첫 문장의 내용이다. 따라서 이어지는 설명이다. 다른 주제를 설명한다. 마지막 내용이다."
+    plan = build_plan(_deck(text), 1, LIMITS)
+    assert plan.mode == "sentence"
+    assert len(plan.paragraphs) == 3
+    assert "따라서" in plan.paragraphs[0].text
+    assert "".join(p.text for p in plan.paragraphs) == text
+    for point in plan.points:
+        cut = split_offsets(text, point.index)
+        assert text[:cut] == "".join(p.text for p in plan.paragraphs[: point.index])
+        assert text[cut:] == "".join(p.text for p in plan.paragraphs[point.index :])
+    assert split_offsets(text + "\r", 1) == split_offsets(text, 1)
+
+
+def test_sentence_dialog_previews_complete_text_instead_of_list_excerpts(application):
+    from slideguard.ui.split_dialog import SlideSplitDialog
+
+    text = "이것은 원래의 문장을 요약하지 않고 전부 읽을 수 있어야 하는 첫 번째 긴 문장이다. 다른 사건에서는 두 번째 긴 문장의 내용도 마지막까지 온전히 읽을 수 있어야 한다."
+    plan = build_plan(_deck(text), 1, LIMITS)
+    dialog = SlideSplitDialog(plan, on_split=lambda _i: None, on_undo=lambda: None)
+    try:
+        assert plan.paragraphs[0].text.strip() in dialog.first_text.text()
+        assert plan.paragraphs[1].text.strip() in dialog.second_text.text()
+        assert "…" not in dialog.first_text.text() + dialog.second_text.text()
+    finally:
+        dialog.close()
+
+
 def test_split_offset_is_start_of_paragraph():
     assert split_offsets("가\r나다\r라", 2) == 5
     with pytest.raises(ManualSplitUnavailable):
@@ -82,8 +110,10 @@ class FakeRange:
         return FakeRange(self.frame, start, length)
 
     def Delete(self):
-        text = self.frame.text
-        self.frame.text = text[: self.start - 1] + text[self.start - 1 + self.length :]
+        text = self.frame.text.encode("utf-16-le")
+        self.frame.text = (text[: (self.start - 1) * 2] + text[(self.start - 1 + self.length) * 2 :]).decode(
+            "utf-16-le"
+        )
 
     def Paragraphs(self, start, length):
         return FakeParagraph()
@@ -195,9 +225,30 @@ def test_split_keeps_title_and_moves_tail_to_new_slide(tmp_path):
     assert presentation.texts() == ["앞 슬라이드", "가\r나", "다\r라", "뒤 슬라이드"]
     assert [s.Shapes.Item(1).TextFrame.text for s in presentation.slides] == ["제목"] * 4
     assert record.slide == 2
-
     undo_split(presentation, record)
     assert presentation.texts() == ["앞 슬라이드", "가\r나\r다\r라", "뒤 슬라이드"]
+
+
+def test_sentence_split_keeps_boundary_spaces_unicode_and_can_undo(tmp_path):
+    text = "첫 문장 😀이다. 따라서 설명도 함께 둔다. 다른 사건을 설명한다. 마지막 결론이다."
+    presentation = FakePresentation([text])
+    cut = split_offsets(text, 1)
+    record = split_slide(presentation, 1, 3, text, 1, str(tmp_path / "sentences.pptx"))
+    assert presentation.texts() == [text[:cut], text[cut:]]
+    assert "".join(presentation.texts()) == text
+    undo_split(presentation, record)
+    assert presentation.texts() == [text]
+
+
+def test_failed_preflight_never_changes_the_open_slides(tmp_path):
+    presentation = FakePresentation([BODY])
+
+    def reject(*_args):
+        raise ManualSplitUnavailable("나눈 결과에서 줄 겹침 발견")
+
+    with pytest.raises(ManualSplitUnavailable, match="겹침"):
+        split_slide(presentation, 1, 3, BODY, 2, str(tmp_path / "backup.pptx"), validator=reject)
+    assert presentation.texts() == [BODY]
 
 
 def test_split_refuses_when_text_changed_after_check(tmp_path):

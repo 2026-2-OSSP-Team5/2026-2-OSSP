@@ -338,6 +338,16 @@ def _check_overlap(shapes: list[Shape]) -> list[Finding]:
         if _has_text(shape) and _effective_box(shape) is None:
             findings.append(_geometry_unknown("layout.overlap", shape, "좌표를 확인할 수 없어 겹침"))
     for a, b in combinations(shapes, 2):
+        # An empty frame with neither fill nor line has no ink to hide text.
+        # Shape.Visible alone remains True for these editing artifacts.
+        if any(
+            not _has_text(shape)
+            and shape.shape_type in (1, 5, 17)
+            and ("no_fill", True) in shape.properties
+            and ("no_line", True) in shape.properties
+            for shape in (a, b)
+        ):
+            continue
         # A table/group encloses its own cells/children by construction.
         if _owns_content(a, b) or _owns_content(b, a):
             continue
@@ -470,7 +480,8 @@ def _repeated_on_slides(deck: DeckSnapshot, tolerance: float = 1.0) -> set[str]:
         and _has_text(shape)
         and shape.placeholder_type not in BODY_PLACEHOLDERS
         and shape.placeholder_type not in TITLE_PLACEHOLDERS
-        and len([line for line in _text_of(shape).splitlines() if _visible(line)]) <= 2
+        and _line_count(shape)[0] <= 2
+        and len("".join(_text_of(shape).translate(_INVISIBLE).split())) <= 60
     ]
     repeated = set()
     for index, first in enumerate(candidates):
