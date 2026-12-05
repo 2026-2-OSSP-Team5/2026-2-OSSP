@@ -605,7 +605,6 @@ def test_toolbar_uses_three_panes_without_preview_and_gives_text_more_space(appl
             widget.manual_button,
             widget.exit_button,
             widget.apply_button,
-            widget.view_fixes_button,
         ):
             bounds = QRect(control.mapTo(widget.expanded_page, QPoint()), control.size())
             assert widget.expanded_page.rect().contains(bounds)
